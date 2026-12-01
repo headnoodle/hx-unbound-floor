@@ -512,10 +512,13 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x2810f3cc` | bulkUsb_onIpcRx | H | M4; no Ghidra function; reads payload, calls usbLink_rx |
 | `0x28139548` | helixCore_copyToClipboard | H | (preset, pos): reads the element record (0x2813f9ec) into the core's clipboard core+0x50ec (0x122 B) |
 | `0x281395e0` | helixCore_pasteFromClipboard | H | (preset, pos): kind must fit (-303); empty clipboard (kind 8) goes to 0x2814477c instead (removes the element: inferred, M); else applies the record (0x28144f50) and ... |
-| `0x2813abdc` | helixCore_setParam | M | (preset, position, paramRef{model sel -2/-3, ...}, value{u8 type,val}): set one parameter of the element at a position; split/merge positions special-cased; block path ... |
+| `0x2813abdc` | helixCore_setParam | H | RE-CHECK: (h, pos, query{sel, paramIdx, ...}, packed5). sel -2 on pos dsp*20+10 / +19 = split / merge model params (setSplitParam / setMergeParam, notices 0x1506 / ... |
 | `0x2813c564` | helixCore_kindFitsPosition | H | may record kind k go to an element of this kind: block positions take 6/7, kind 8 (empty) fits anywhere, path kinds per tables |
 | `0x2813e2e4` | helixCore_posToElement | H | position -> {kind, index}: 0/20 input (0), 9/29 output (1), 10/30 split (2), 19/39 merge (3), others block (6, index) |
-| `0x28148154` | helixCoreExt_tempoBracket | M | (repo name BRACKET) |
+| `0x2814477c` | coreInt_removeBlock | H | (core, elemRef): element by ref kind; for a block: IR btypes 0x13..0x15 clear their IR-table entry (core+0xa98), the looper (0x16) clears its DSP slot subscriptions ... |
+| `0x281476f8` | coreExt_recordToPublicDesc | H | (record, out 0x34 desc): core_modelDescFromRecord then packs the public 0x34 block descriptor (layout in notes) with modelInfo of model A / B; no lock. Callers ... |
+| `0x28147dc8` | core_setBlockAtPosition | H | (handle, position, entry record): ready checks, decode, core_entryTypeFits (kind vs position, else -0x12F), core lock, 0x281411f4 (needs apply? looper rule core+0xA94 -> ... |
+| `0x28148154` | core_sendTempoBracket | H | (handle, on): ready check, core lock, appDsp_sendTempoBracket (sub 0x10) to DSP 0 then 1. Existing name tap_tempo_pitch_bracket; callers snapshot recall, ctrl_apply ... |
 | `0x2814bc04` | core_favLinksInsert | H | walks the 32 core blocks (0x54 B, link at +0x64): link==a -> b, links >= b +1 |
 | `0x2814bc38` | core_favLinksAfterDelete | H | links > idx decremented |
 | `0x2814bc60` | core_favLinksClear | H | links == idx set to -1 |

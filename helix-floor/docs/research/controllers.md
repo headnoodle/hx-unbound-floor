@@ -191,7 +191,9 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280da8d4` | snapshot_removeParam | H | (model, ctlIdx): delete that param entry from all 8 records, shift the rest, count-1 (called when a controller assignment is cleared) |
 | `0x280e0000` | ctrlSer_writeRecord | H | Packs one entry into the 0x40-byte record at 0x281b9f8c (inverse of 0x280e0114), adds the element index and writes it as msgpack bin16 |
 | `0x280e0114` | ctrl_entryKindFields | H | Shows per-kind entry fields: kind0 +0x30 i32 selector (-2 / -3 from +0x3c==0/1), +0x34 u32 param index, +0x38 u8 flag, +0x3c u32, +0x40 u8; kind1 +0x30 u16 setting id ... |
-| `0x2813abdc` | helixCore_setParam | M | (preset, position, paramRef{model sel -2/-3, ...}, value{u8 type,val}): set one parameter of the element at a position; split/merge positions special-cased; block path ... |
+| `0x2813a894` | helixCore_setBlockEnabled | H | (h, pos, enabled): 0x2813d720 -> appDsp_setBlockBypass(appDsp, elem, !enabled); returns 1 if the state changed (then, with global setting 0x7f == 1 ... |
+| `0x2813abdc` | helixCore_setParam | H | RE-CHECK: (h, pos, query{sel, paramIdx, ...}, packed5). sel -2 on pos dsp*20+10 / +19 = split / merge model params (setSplitParam / setMergeParam, notices 0x1506 / ... |
+| `0x2814a834` | core_getParamInfo | H | (handle, position, paramRef, outPacked, fmtBuf, fmtLen): input B -> split info, output B -> join info, else 0x2814a770(...,1,1). 10 callers (editInsp, fsPedalEdit ... |
 | `0x28150914` | setting_setById | H | (ctx=*(0x282c69b0), id<0x17e, &{u8 tag, u32}, source) -> setting_set 0x2814f448; ids 15/16 need tag 3 (float) and go to both DSPs (sub 0x84) only while mode flag ... |
 | `0x28175a10` | g_pedalPlugCount[3] | H | Ticks with raw<1000 per jack pedal; >29 (~300 ms) marks connected; raw>=1000 resets cal and count |
 | `0x28175a14` | g_pedalCal[3] | H | Per pedal 0x14 B: +0 min raw, +4 max raw (seeded 450/750 onboard, 950/200 jacks), +8 last posted value, +0xc deadband 0.01, +0x10 curve (1 = squared, never set), +0x11 ... |

@@ -109,16 +109,16 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([dsp_m
 | `0x10011428` | dspResCache_lookupLocked | H | takes the cache mutex (left held) and bsearches key; status 0 invalid, 1 miss, 2 hit {key,offset,size} |
 | `0x100114d8` | dspResCache_unlock | H | unlocks cache mutex (pairs with 10011428) |
 | `0x100114e4` | dspResCache_upload | H | free old entry (0x12), compact later entries with 0x27 moves, append if room (count<max, words free), send 0x11 {key,off,size}+blob with port corked |
-| `0x10086280` | os_tcbTable | H | 40 TCBs of 0x30 B: +0 saved SP, +4 stack top, +8 stack base, +0xC object waited on, +0x14 flags (bit 0 used, bit 1 woken), +0x18 prio, +0x1C base prio, +0x20 entry ... |
-| `0x10088cb4` | os_taskCreate | H | takes the first free TCB of 40; none free -> cpsid i; bkpt |
-| `0x100891e8` | os_mutexLock | H | recursive mutex {owner TCB, count}, no timeout; spins forever if the wake-up check fails |
-| `0x1008929c` | os_mutexUnlock | H | count-1; at 0 hands the mutex to the first waiting task or clears the owner |
-| `0x10089334` | os_semWait | H | counting semaphore wait, no timeout; a failed wake-up check halts (cpsid i; bkpt) |
-| `0x10089390` | os_semPost | H | wakes the first task waiting on the semaphore, else count+1 (capped) |
-| `0x10089404` | os_condWait | H | (cond, mutex): releases the mutex, waits with no timeout, retakes the mutex; halts on a failed check |
+| `0x10086280` | os_tcbTable | H | 41 x 0x30: +0 SP, +4 stack top, +8 base (guard 0xdeadbeef), +0xC wait object (-2 sleep), +0x10 id, +0x14 flags (1 used, 2 ready, 4 exited), +0x18/+0x1C prio, +0x20 ... |
+| `0x10088cb4` | os_taskCreate | H | (entry, prio, stack, size, arg) -> id; stack filled with 0xff; task NOT ready until os_taskStart; no free TCB of 40 -> cpsid i; bkpt (veneer 0x28156770) |
+| `0x100891e8` | os_mutexLock | H | recursive {owner TCB, count}; untimed; ISR -> -1; owner busy -> wait (TCB+0xC = mutex); failed wake check spins forever with interrupts on; no priority inheritance ... |
+| `0x1008929c` | os_mutexUnlock | H | count-1; at 0 hands it to the first waiter in run-list order (highest prio) with count 1 and PendSV; in an ISR no owner check (veneer 0x28156980) |
+| `0x10089334` | os_semWait | H | count>0 -> count-1; else wait untimed; ISR -> -1; failed wake check -> cpsid i; bkpt (veneers 0x28156aa0, thunk 0x10089180 / 0x281567c0) |
+| `0x10089390` | os_semPost | H | wakes the first (highest-prio) waiter without counting, else count+1 capped at max; ISR-safe (veneers 0x281568f0, thunk 0x10089184 / 0x281568a8) |
+| `0x10089404` | os_condWait | H | (cond, mutex): caller must own mutex; saves its count, releases (hands to a waiter), waits untimed, retakes, restores count; ISR -> -1 (veneer 0x281567f8) |
 | `0x280e01d4` | modelInfo_get | H | Table 2 lookup (44-byte rows) |
-| `0x28104584` | hd_setEditBuffer | H | editor 0x15 body: notifications 0x1003 / 0x1103 / 0x1203 around 28106acc; does not turn meters off (preset load 28104484 does, via 2814e028) |
-| `0x28106acc` | hdi_applyEditBufferLocked | H | takes dsp_model_lock around the whole edit-buffer rebuild 28106a24 (-> 280fdeb4 bulk begin, rebuild, bulk end) |
+| `0x28104584` | editBuffer_write | H | editor 0x15 body: events 0x1003 / 0x1103 / 0x1203 around 0x28106acc |
+| `0x28106acc` | editBuffer_applyLocked | H | dsp_model_lock around 0x28106a24 |
 | `0x2810a928` | msgStreamPort_write | H | port vt\[1\]: copies into the tx ring (port+0x50); when the ring is full it sets the push length, schedules the tx job and waits on port+0x10 with no timeout; port state ... |
 | `0x2810aa54` | msgStreamPort_read | H | port vt\[0\]: copies out of the rx ring (port+0x30); waits on port+0xC with no timeout while the stream is open and the ring is empty |
 | `0x2810b058` | msgStreamPort_flush | H | port vt\[3\]: arg 0 = schedule the tx job if data is queued (non-blocking); arg != 0 = also wait on port+0x10 until the tx ring is empty |
@@ -179,11 +179,19 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([dsp_m
 | `0x28135080` | modelTab_getAutoImpedance | H | (see the note) |
 | `0x2813a960` | helixCore_getDspCost | H | (preset, dsp, &err): dsp_model_lock, 2813ceb0 -> 281259d8, unlock |
 | `0x2813c554` | helixCore_getCore | H | *0x284e5758 |
+| `0x2813c5e0` | coreInt_setGlobalSetting | H | (core, settingId, value5): id 14 Tempo Select -> +0x1268 (u8); 15 Global BPM -> +0x1269; 16 Preset BPM -> +0x126e; after any of the three sends DSP sub 0x84 with the ... |
 | `0x2813cee0` | helixCoreInt_getElementDesc | H | 0x50-byte descriptor of an element |
+| `0x2813d3c4` | coreInt_setSplitParam | H | (core, dsp, query{.., paramIdx, kind}, value5): appDsp_setParamLocked on the split element, model 0 (confirms core_dsp name) |
+| `0x2813d548` | coreInt_setJoinParam | H | join twin of 0x2813d3c4 (confirms core_dsp name helixCoreInt_setMergeParam) |
 | `0x2813dfb8` | helixCore_decodePosition | H | position 0..0x27 -> {kind, index} |
 | `0x2813e38c` | helixCore_encodePosition | H |  |
 | `0x2813ebb4` | helixCoreInt_getElementIndex | H |  |
-| `0x2813f3f4` | helixCoreInt_setBlockParam | H | main block param setter (IR-in-use tracking for category 15) |
+| `0x2813eff0` | coreInt_buildCabIr | H | (core, desc, modelSel, addr, muteRoots): reads the 4 cab params, synthesizes a 0x400-sample IR (0x281552dc) into core+0x3298 {n=0x400, samples}, sends it as a tag-6 ... |
+| `0x2813f3f4` | coreInt_setParam | H | (core, addr, query, value5): appDsp_setParamLocked(element, model B when query\[0\]==-3 on a block, paramIdx, kind==0 = model param); IR blocks (category 15) param 0 / ... |
+| `0x28144f50` | coreInt_applyPositionRecord | H | (core, elemRef, rec 0x122): applies one preset-format position record: type 8 none; 0/1 input/output source/dest (0x28141758 / 0x281418e0) + params; 2/3 split/join ... |
+| `0x28148154` | core_sendTempoBracket | H | (handle, on): ready check, core lock, appDsp_sendTempoBracket (sub 0x10) to DSP 0 then 1. Existing name tap_tempo_pitch_bracket; callers snapshot recall, ctrl_apply ... |
+| `0x281481d0` | core_sendTapEvent | H | (handle): ready check, core lock, appDsp_sendSub11 (sub 0x11) to DSP 0 then 1; only caller tapTempo_onTap 0x280dd7c8 (confirms verify/dspflow M -> H for the body) |
+| `0x2814a620` | core_sendSub12BothDsps | H | (handle, v): appDsp_sendSub12 to DSP 0 then 1; NO ready check and NO core lock; caller preset rebuild 0x28106fe8 (0 before, 1 after per verify/dspflow) |
 | `0x2814bf28` | meter_onValue2 | H | second meter callback (registered by 2814d634); takes dsp_model_lock around 2813bd94 |
 | `0x2814f3b0` | appGlobal_setInputImpedance | H | 0 Auto (recompute), 1..8 -> ui_setOutput(0x39, 8-v); names Auto/10k/22k/32k/70k/90k/136k/230k/1M at 0x28099c.. |
 | `0x28171f84` | g_dspBatchDepth | H | batch depth word (dspMgr_batchBegin 1000cf24 increments it) |

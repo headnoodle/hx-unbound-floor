@@ -4,10 +4,22 @@ Every **high-confidence** address found for this part of firmware 3.80.0 (the su
 
 | Address | Name | | What |
 |---|---|---|---|
-| `0x100011ec` | __aeabi_dadd | H | soft double add |
+| `0x100011ec` | __aeabi_dadd | H | GCC ieee754-df add/sub entry (0x100011e8 is the drsub stub); range 0x100011e8..0x10001bba is libgcc soft-double |
+| `0x10001464` | __aeabi_ui2d | H | unsigned int -> double (ieee754-df signature: exponent 0x432) |
+| `0x10001484` | __aeabi_i2d | H | int -> double |
 | `0x100014a8` | __aeabi_f2d | H | float -> double |
 | `0x10001558` | __aeabi_dmul | H | (see the note) |
+| `0x100017ac` | __aeabi_ddiv | H | double divide; special cases in 0x1000191a |
+| `0x1000198c` | __cmpdf2 | H | double compare core; 0x10001a08/0x10001a18 are the cdrcmple/cdcmple flag wrappers, 0x10001a3c..0x10001a78 the dcmp* boolean wrappers |
 | `0x10001a8c` | __aeabi_d2iz | H | double -> int, truncating |
+| `0x10001adc` | __aeabi_d2uiz | H | double -> unsigned int, truncating |
+| `0x10001b1c` | __aeabi_d2f | H | double -> float with rounding |
+| `0x10001dd0` | vsnprintf_tiny | H | (buf, size, fmt, va_list): small printf core; conversions c d f p s u x X; hex digit tables 0x100023d0/0x100023e4 |
+| `0x10002370` | snprintf_tiny | H | varargs wrapper around 0x10001dd0 (veneer 0x28156898 from the app) |
+| `0x100024d8` | nvic_enable | H | (irq, on): ISER/ICER bit; the only NVIC access in the M4 code (no priority writes: all IRQs and SysTick at 0) |
+| `0x10003cf8` | gpio_setDir | H | (port 0-7, pin 0-31, out): sets or clears the pin in the port DIR register (table 0x1000c060) |
+| `0x10003d28` | gpio_write | H | (port, pin, level): writes 1<<pin to the port SET or CLR register (tables 0x1000c0a0 / 0x1000c040) |
+| `0x10003d58` | gpio_read | H | (port, pin) -> pin level from the port PIN register (table 0x1000c080) |
 | `0x100062c4` | adc_read | H | (adc 0/1, ch, u32*) reads ADCn data register (0x400e3010/0x400e4010 + 4*ch), result bits 15:6 when DONE |
 | `0x100065f4` | pot_readRaw | H | (0) -> ADC0 channel 7 (volume pot) 0..1023 |
 | `0x10006644` | pedal_readRaw | H | (pedal 0..2) -> 10-bit ADC0 value via 0x100062c4; channels from bytes 0x1000c2dc = 2,5,3 |
@@ -58,6 +70,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 (the su
 | `0x2808bdb0` | pedal_isConnected | H | (pedal) -> cal +0x12 |
 | `0x2808c140` | pedal_postVirtual | H | (pedal, value 0..127) posts class 6 with value/127; only caller 0x280c7d98 (MIDI CC 1-3 global functions). Not the scan task's poster |
 | `0x2808c280` | pedal_setPolarity | H | (pedal, inv) writes cal +0x11; called by setting_set/limits for settings 0x44..0x46 (EXP 1-3 polarity) |
+| `0x2808ef90` | msgpack_unpack_execute | H | msgpack-c unpacker state machine: switch on the type byte (0xc0 nil, 0xc2/0xc3 bool, 0xc4-0xd3 sized, 0xd9-0xdf str/array/map, fixmap/fixarray/fixstr below) |
 | `0x280928ac` | ctrl_getModel | H | Returns 0x28180750 (controllers model) |
 | `0x28092fac` | app_postWork | H | Queue a signal {link,link,callback} on the app work list 0x2817f2b4 and wake sem 0x2817f2a8 unless already queued |
 | `0x28093018` | app_isBusy | H | Returns byte 0x2818a325; MIDI and other async requests are dropped while it is set |
@@ -77,6 +90,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 (the su
 | `0x2809de7c` | variax_sendStringLevels | H | Six string levels (float x 0x7ffffe, nibble split) as cmd 7F 05 SysEx |
 | `0x2809e11c` | variax_modelNameText | H | Value text for 0x22/0x2d: copies the guitar's model name 0x28196e98 |
 | `0x2809e180` | variax_appInit | H | Sets up input channel 0x28196dd4 (USB+Variax rx), outputs 0x28196e0c (Variax) and 0x28196e48 (USB), sends start-up queries if a guitar is up |
+| `0x2809ed38` | bypassAssign_onKey | H | ACTION toggles mode 1; knob 1 clear / cancel; knob 2 -> clear-all confirm; knob 5 custom label; knob 6 learn or clear all |
 | `0x280a114c` | cc_sendCC | H | (cc, slot) sends Control Change: channel = param1-1 or base channel (setting 9), CC# param2, value param3, via 0x28111190(cc+0x38, msg) |
 | `0x280a12d0` | cc_sendBankProg | H | (cc, slot) sends CC0 (param2-1), CC32 (param3-1) and Program Change (param4-1), each only if nonzero |
 | `0x280a15f8` | cc_init | H | Registers tick listener, creates MIDI out channel (route 3) and attaches it to the MIDI manager, starts cc_waitTask |
@@ -124,7 +138,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 (the su
 | `0x280b7a04` | fsPerf_doSwitch | H | (view, fs): commits a pending assignment if armed, then dispatches on the switch function type (table 0x28185324): type-1 index jump at 0x280b7a70 'subs r3,#1; cmp ... |
 | `0x280b7a7c` | fsPerf_typeJumpTable | H | 20 Thumb targets for types 1..0x14: 1 tap/tuner, 2 stomp 0x280b7c5b, 3/4 bank up/down, 5/6 preset +/-, 7/8 snapshot +/-, 9/10 mode change, 0xb/0xc no-op (0x280b7a61) ... |
 | `0x280b7fd8` | fsPerf_onKey | H | 'perfV-sw' class-1 listener (ctx 0x281854a0): press (value 1) of code 0x20+k (k<12) sets pressed\[k\] (view+0x6b+k) and calls 0x280b7a04(view, k) once; release (value 2) ... |
-| `0x280b90d0` | fsPerf_overlayHandler | H | overlay handler (no Ghidra function): on show registers 'perfV-sw' listener (handler 0x280b7fd8, class 1) and repaints all strips via 0x280b6238; on hide unregisters and ... |
+| `0x280b90d0` | perfView_overlayHandler | H | overlay 0 (data 0x281854a0, 0x118 B): footswitch performance view; key listener "perfV-sw" |
 | `0x280bc9dc` | fsStomp_unassignNode | H | (model, fs, j): unlinks node j; if the switch list becomes empty, clears all 8 nodes and the momentary/label/colour flags; posts 0xc10d and core notice (twin 0x280bc85c ... |
 | `0x280bd74c` | fsStomp_listHead | H | (model, fs) -> &slot list sentinel (model + 0x20*(fs+1)) |
 | `0x280bd76c` | fsStomp_firstNode | H | (model, fs<13) -> first assignment node or 0 when empty |
@@ -164,7 +178,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 (the su
 | `0x280c7604` | looper_command | H | For each looper block in list 0x281b8770 (mutex 0x281b8778): cmd 0-3 -> ops 0x280c6d3c/0x280c6c80/0x280c67a8/0x280c6b40, 4 -> 0x280c6dec, 5/6 and 7/8 set flags ... |
 | `0x280c7a98` | midiIO_deferredWork | H | Callback of signal 0x281b8854, runs in the app task: pending PC/preset-step load (flag 0x281b8851 -> 0x28104484(setlist 0x281b87c8, preset 0x281b87c4)), looper-block cmd ... |
 | `0x280c7cc8` | midiIO_onProgramChange | H | PC on base channel (omni honours 0x281b8910): setlist = pending CC32 bank or current (0x281043c0), checks the preset exists (0x281055c4), stores target and raises the ... |
-| `0x280c7d98` | midiIO_globalCC | H | Global CC map (cc,val): 1-3 EXP pedal -> class-6 event via 0x2808c140; 49-53/54-58 -> footswitch key codes 0x20-0x24/0x26-0x2a and 59 -> 0x2c queued in ring 0x281b8780 ... |
+| `0x280c7d98` | midiIO_globalCC_cc74 | H | case 0x4a (CC 74, any value): saves the live preset to the current slot from the MIDI receive context, without the snapshot capture |
 | `0x280c8720` | midiIO_onCC | H | CC filter on msg{+8 ch,+9 cc,+10 val}: CC 4..31, 33..48 and >81 go to the controller/learn layer 0x280a7950(appData, source 0x12 = MIDI CC, cc, val/127) (or 0x280a9110 ... |
 | `0x280c87b8` | midiIO_rxDin | H | DIN input callback (msg kind 1 = channel/realtime, 2 = sysex): MIDI Thru (setting 10) forwards to both outs; CC -> 0x280c8720 if channel = setting 9 (16 = omni); PC -> ... |
 | `0x280c89e8` | midiIO_rxUsb | H | USB input callback, the same body as 0x280c87b8 except PC accepted when setting 12 is 2 or 3 and clock events use port 0 |
@@ -191,6 +205,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 (the su
 | `0x280d56e0` | homeView_setSnapshotIcon | H | (view, snapshot): +0x18bc picture 0x1ec + 2*snapshot (+1 when setting 73 Snapshot Edits = 1) |
 | `0x280d5ac0` | homeView_updateTitle | H | switches the title between preset number+name, "Bypass Assign" (layer 12, or editInspView mode 3) and "Controller Assign" (layer 11); +0x61 = 0/1/2 |
 | `0x280d5c30` | homeView_onEncoder | H | sfv-enc: code 6 steps the pending preset (+0x19a0, 30-tick delay); code 7 moves the cursor depending on setting 104 and the joystick-held flag 0x28188dac |
+| `0x280d5d14` | homeView_setEdited | H | (view, v): writes the edited byte view+0x186d (0x2818da89) and shows/hides the indicator image view+0x1820; ignored when the app is not ready, or v=1 while busy |
 | `0x280d6064` | homeView_onCoreChange | H | (see the note) |
 | `0x280d7360` | homeView_showHandler | H | true entry of the view handler (ui.md lists 0x280d735c): on show registers sfv-enc/sw/tk, reads setting 0xcb, refreshes, moves the meter to the selected block; on hide ... |
 | `0x280d7488` | homeView_init | H | builds title labels, title icons, link icons, move icon and both paths' widgets (0x280d4400); +4 = change callback 0x280d6065 |
@@ -198,6 +213,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 (the su
 | `0x280d7ae4` | tbl_outputPictures | H | 0x18 B per output destination (index from 0x28139bb0) |
 | `0x280d837c` | tbl_blockPictures | H | u32\[19\]\[6\] picture ids per category: 0 normal, 1 selected in move mode, 2 selected, +3 bypassed (category 0 = 0x99) |
 | `0x280d8544` | tbl_pathY | H | u32\[2\] path centre y = 126, 270 |
+| `0x280d8594` | confirm_onKey | H | layer 9 keys: knob 1 cancel, knob 6 performs kind +0x1c (copy/swap snapshots, swap footswitches, clear favourites, spillover / path 2) |
 | `0x280d8c68` | snapshotRecord_copy | H | (model, dst, src, full): copy blocks, used param/CC entries, tempo, pedal; full=1 also name, custom flag, LED and sets dst valid |
 | `0x280d8efc` | snapshotRecord_init | H | (model, rec, name): tempo 120.0, valid/custom 0, LED 0, pedal 2, block bytes 0 (split positions from core), param slots 0x40, CC slots 0x18, name strncpy 11 |
 | `0x280d9570` | snapshot_copy | H | (model, dst, src, full) dst,src<8 -> copyRecord, notify 0x44115 {src,dst}; used by 'Copy Snapshot' (0x280d8594 case 0, full=1) and select |
@@ -227,9 +243,20 @@ Every **high-confidence** address found for this part of firmware 3.80.0 (the su
 | `0x280dfc70` | tunerView_showHide | H | Tuner overlay show/hide: on show paints the overlay, reads setting 100, registers listeners, sets I/O meter mode (0x281474e0/0x28147590), disables meters 0x2814e028 and ... |
 | `0x280e0000` | ctrlSer_writeRecord | H | Packs one entry into the 0x40-byte record at 0x281b9f8c (inverse of 0x280e0114), adds the element index and writes it as msgpack bin16 |
 | `0x280e0114` | ctrl_entryKindFields | H | Shows per-kind entry fields: kind0 +0x30 i32 selector (-2 / -3 from +0x3c==0/1), +0x34 u32 param index, +0x38 u8 flag, +0x3c u32, +0x40 u8; kind1 +0x30 u16 setting id ... |
+| `0x280f7b04` | heap_init | H | (heap, arena, size): creates the heap mutex, zeroes the arena, empty free list |
+| `0x280f7ba0` | heap_alloc | H | K&R first-fit allocator in 8-byte units with {next,size} headers, grows from the arena in >= 16-unit steps; NULL when the arena is used up |
 | `0x281043c0` | preset_currentSetlist | H | Current setlist index (0x28105608) |
 | `0x281043d4` | preset_currentIndex | H | Current preset index |
-| `0x28104484` | preset_load | H | (setlist, preset): meters off, load via 0x28106e50, notifies 0x501/0x601/0x701 through 0x28105aa0; used by MIDI PC, editor, UI |
+| `0x28104484` | preset_load | H | (setlist, preset): meters off, event 0x0501, Spillover flips the live DSP, profiler, 0x28106e50, event 0x0601 or 0x0701 (0x0701 only when the Globals write of 0x1c/0x1d ... |
+| `0x28107b34` | list_init | H | circular doubly-linked list head: next = prev = self (37 callers) |
+| `0x28107b3c` | list_remove | H | unlinks a node and clears its links |
+| `0x28107b70` | list_insertHead | H | inserts a node after the head |
+| `0x28107b80` | list_popFront | H | removes and returns the first node, NULL when empty |
+| `0x28107ba8` | list_insertTail | H | inserts a node before the head (38 callers) |
+| `0x28107bb8` | list_count | H | counts nodes |
+| `0x28107bd0` | md5_transform | H | MD5 block transform (RFC 1321 constants, 0xd76aa478 at 0x28107f44); only caller md5_update 0x28108480 |
+| `0x28108918` | fifo_reset | H | byte ring buffer: clears read/write indices and counters |
+| `0x28108928` | fifo_read | H | (fifo, dst, n): copies out of the ring with wrap-around via memcpy, advances the read index, returns bytes read |
 | `0x2811007c` | midiManager_rxUsb | H | Same for USB into 0x282c4adc, also gated by 0x282c4ad8 (USB MIDI rx on) |
 | `0x28110104` | midiManager_rxDin | H | Copies the driver message into 0x282c4ac4 (kind 1 channel msg / 2 sysex ptr+len) and calls every registered DIN input channel's callback, only when 0x28110744 = 1 |
 | `0x28110248` | midiManager_addInput | H | Links an input channel into the per-port lists mgr+4 (DIN) / +0xc (USB) / +0x14 (Variax) by its port mask (+4: bit0 DIN, bit1 USB, bit2 Variax) |
@@ -241,17 +268,22 @@ Every **high-confidence** address found for this part of firmware 3.80.0 (the su
 | `0x28111040` | midiChannel_sendRaw | H | Send raw bytes (sysex) on the channel's ports |
 | `0x28111190` | midiChannel_send | H | Checks the channel is registered, then 0x28110ce0 |
 | `0x281111ac` | midiCh_sendCC | H | (chan, ch, cc, val) builds type-3 message and sends; 0x281111ec (chan, ch, prog) sends Program Change; 0x28111228 (chan, code) MMC (switch not read: M) |
+| `0x28112af8` | crc32_table | H | 1 KB CRC-32 table (reflected poly 0xEDB88320) used by crc32_update 0x28112abc |
 | `0x28118c88` | dspflow_setInputSource | H | (.., path, source<=16) sets an input block source; drives variax mode commands; source 1 Multi, 4 Variax, 5 Variax Magnetics, 13 S/PDIF |
 | `0x28126180` | tuner_onValue | H | tuner subscription callback; uses its own mutex (param), not the model lock |
 | `0x281266ec` | tuner_init | H | Tuner object (0x218 B, at HelixCore core+0x42e0, global 0x282c69b4): finds DSP child 0xfe3, subscribes its output with cb 0x28126180, looks up params ... |
 | `0x2813a0c8` | core_getSplitBypass | H | (preset, path, &out) -> split element bypass via core+0x10ac (true = active) |
 | `0x2813a134` | core_setSplitBypass | H | (preset, path, on) -> appDsp_setBlockBypass on the path's split element |
+| `0x2813abdc` | helixCore_setParam | H | RE-CHECK: (h, pos, query{sel, paramIdx, ...}, packed5). sel -2 on pos dsp*20+10 / +19 = split / merge model params (setSplitParam / setMergeParam, notices 0x1506 / ... |
 | `0x2813aefc` | helixCore_getTempo | H | (core, out5) copies the effective tempo {u8 3, f32 BPM} under the core lock |
 | `0x2813afbc` | helixCore_tunerEnable | H | (preset, on, cb): core lock; 0x2813de54 stores cb at core+0x44f8 and sets the tuner-on param via 0x281263a8; then 0x2813bb9c |
 | `0x2813b134` | helixCore_tunerSetOffsetsOn | H | -> 0x28126454 sets +0xc4/+0xc8 |
 | `0x2813b1bc` | helixCore_tunerSetStringOffset | H | (preset, string 0..5, cents) -> 0x28126474 |
+| `0x2813b360` | setting_postChange | H | (h, id, value8): dsp_model_lock, coreInt_valueToPacked 0x28143960, 0x2813bb54 notice 0x1909; callers setting_set, globalEQ_setOn (confirms the M entry) |
+| `0x2813bb54` | helixCore_notifySetting | H | (core, u16 id, packed5): slot 9 (core+0x42c4) code 0x1909 {+8 id, +0xa value}; the stock slot-9 callback posts event type 2, all others type 1 |
 | `0x2813bbd8` | helixCore_postMeterChange | H | Builds a 0xa4-byte change record (type 0x280c, kind, output id, level, present flag = level > -1) and calls core listener core+0x42cc |
 | `0x2813c784` | helixCore_tempoPtr | H | core+0x1268 u8 source (1=Global): returns core+0x1269 Global BPM else core+0x126e Preset BPM (each {u8 tag 3, f32}); written by 0x2813c5e0 for ids 14/15/16 |
+| `0x281483d0` | core_setBlockEnabled | H | (handle, position, enabled, flag): ready check, decode, remap input B / output B to split / join when the row is fed by a split (0x2813e578), core lock, 0x2813d720 = ... |
 | `0x2814bd60` | meter_onValue | H | I/O level meter callback, called inside the DSP receive task (1000cc74 -> 1000fcd4); takes dsp_model_lock whenever the level moved |
 | `0x2814c1a8` | meter_enableAt | H | (preset, position, on): input positions use records core+0x44fc+i*0xb0 (on flag +8, sub +0x4c), output positions core+0x47bc+i*0xb0 (on +8, stereo +9, subs +0x4c/+0x98) ... |
 | `0x2814ce3c` | meter_enablePath | H | (core, path, on): toggles the meters of the path's input/output positions (table 0x2814e854: {0,9,10,19},{20,29,30,39}) and of split/merge per topology 0x28146fc4 |
@@ -262,6 +294,21 @@ Every **high-confidence** address found for this part of firmware 3.80.0 (the su
 | `0x28150b44` | globalEQ_resetAll | H | writes the stored default of every ID 0xbe..0xca through setting_set |
 | `0x28151070` | globalEQ_initFromDsp | H | finds the two Global EQ blocks (models 0x1069/0x106a), fills each record's param info and reads current values from DSP |
 | `0x281517cc` | globalEQ_dspParamIds | H | u32\[14\] DSP parameter ids for 0xbe..0xcb: 0x1d,0x24,0x27,0x2b,0x2e,0x30,0x33,0x36,0x38,0x3b,0x40,0x44, then 0x107c (Apply EQ), 0x107b (on/off) on root slot 1 |
+| `0x28155230` | cabMic_loadIr | H | (cab, mic, out float\[1024\], ..., gain): reads 1024 int16 samples of a legacy cab IR from the cab package stream, scales by gain/32767 into floats; 0x2815451c etc. are ... |
+| `0x28155ca4` | strncmp | H | newlib strncmp: word-at-a-time compare while aligned, byte tail; returns byte difference |
+| `0x28155d30` | strncpy | H | newlib strncpy: word copy until a zero byte, byte tail, pads the rest with zeros (43 callers) |
+| `0x28155d94` | stpcpy | H | copies a C string and returns the address of the copied terminator |
+| `0x28155ddc` | memcmp | H | newlib memcmp: word compare while aligned, then bytes |
+| `0x28155e3c` | memmove | H | newlib memmove: copies backwards when dst overlaps above src |
+| `0x28155fd8` | strcat | H | finds the end of dst, then strcpy 0x2815631c |
+| `0x28156018` | setjmp | H | no Ghidra function: saves r4-r11, sp, lr to the jmp_buf, returns 0 |
+| `0x28156024` | longjmp | H | restores r4-r11, sp, lr from the jmp_buf; returns val (1 if val==0) |
+| `0x28156048` | strcmp | H | (see the note) |
+| `0x2815631c` | strcpy | H | newlib strcpy, word-at-a-time (38 callers) |
+| `0x281563d8` | strchr | H | newlib strchr (byte splat + zero-byte test) |
+| `0x281564a4` | memcpy | H | newlib memcpy, 64-byte unrolled aligned loop (277 callers) |
+| `0x28156600` | strlen | H | newlib strlen using uadd8/sel (44 callers) |
+| `0x281566e0` | veneer_block | H | 0x281566e0..0x28156d1c: 174 four-byte veneers (ldr pc) from the app segment into seg0 drivers and the seg1 RTOS; ignore when reading call graphs |
 | `0x28174a38` | g_stripRecords[13] | H | 13 scribble-strip records of 0x4a B (0..11 = FS1..FS12, 12 = EXP indicator): +2 u16 changed-field bits (2 title, 4/8 line 0/1, 0x10/0x20 slot 0/1, 0x40 blank, 0x80 ... |
 | `0x281751c0` | g_ledRingRecords[12] | H | 12 LED-ring records of 0xc B (FS1..FS12): +0 index (filled on send), +1 mode code (1 off, 2 lit, 6, 10), +4 u32 value (blink/level, e.g. 0x14d, 500), +8 R, +9 G, +0xa B ... |
 | `0x28175a10` | g_pedalPlugCount[3] | H | Ticks with raw<1000 per jack pedal; >29 (~300 ms) marks connected; raw>=1000 resets cal and count |

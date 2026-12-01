@@ -272,7 +272,7 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280fef58` | presetScopeSettingIds | H | u16 list of settings saved per preset: 0x10, 0x2d..0x38, 0x1e, 0x6f..0x74, 0xfc..0x11f, 0x146..0x160, 0x17c, 0x17d, 0x86 |
 | `0x281111ac` | midiCh_sendCC | H | (chan, ch, cc, val) builds type-3 message and sends; 0x281111ec (chan, ch, prog) sends Program Change; 0x28111228 (chan, code) MMC (switch not read: M) |
 | `0x28118c88` | dspflow_setInputSource | H | (.., path, source<=16) sets an input block source; drives variax mode commands; source 1 Multi, 4 Variax, 5 Variax Magnetics, 13 S/PDIF |
-| `0x2813b360` | setting_postChange | M | (0, id, value) posts a global-setting change through the core (listeners see msg type 9 with the id at +8) |
+| `0x2813b360` | setting_postChange | H | (h, id, value8): dsp_model_lock, coreInt_valueToPacked 0x28143960, 0x2813bb54 notice 0x1909; callers setting_set, globalEQ_setOn (confirms the M entry) |
 | `0x2814f14c` | globals_saveWorker | H | saves dirty settings stores: +4 (Global EQ) -> 0x280fa730, +5/+10 main store, +6 0x96 store, +9 another |
 | `0x281506ac` | globalEQ_getOn | H | reads Global EQ on/off (store +0x244) under settings mutex into a byte |
 | `0x281506d4` | globalEQ_setOn | H | sets Global EQ on/off: DSP param 0x107b on root slot 1, marks dirty 0x284e80a4, posts change id 0xcb via 0x2813b360 |

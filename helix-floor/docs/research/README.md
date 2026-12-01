@@ -26,6 +26,11 @@ or data (see [CONTRIBUTING.md](../../../CONTRIBUTING.md)). The dated log of expe
 | [preset_format.md](preset_format.md) | the preset file and editor blob: container, every section and key, raw presets, unknown keys and models |
 | [model_db.md](model_db.md) | the model database (Entry 4) and graph library (Entry 5): layouts, budgets, headroom, adding a model |
 | [peripherals.md](peripherals.md) | L6 Link (Powercab, DT), Variax, Global EQ, digital audio I/O, favorites, the tempo screen |
+| [helixcore.md](helixcore.md) | the HelixCore engine: the core object and block records, the lock and notice pattern, applying presets, setting models and parameters |
+| [preset_load_save.md](preset_load_save.md) | every preset load and save path, their order, locks and file writes, the "edited" flag, two stock issues to avoid |
+| [screens.md](screens.md) | the shared 6-knob panel, every view / layer / overlay, the block inspector, the Menu, Bypass Assign, the footswitch edit screen |
+| [kernel.md](kernel.md) | the RTOS: 10 us tick, scheduler, tasks, locks, timers, interrupts, where to run feature code |
+| [m0_usb.md](m0_usb.md) | the M0 core: USB audio / MIDI / editor pipe, the inter-core mailboxes, what a feature can use |
 | [addresses/](addresses/) | the full high-confidence address lists per area: an index, not re-checked entry by entry |
 
 ## How to read them

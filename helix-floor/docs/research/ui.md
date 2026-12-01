@@ -7,6 +7,8 @@ takes. It applies to firmware 3.80.0 only. All addresses are in Entry 0 (the ARM
 SDRAM (`0x28xxxxxx`); the kernel is in local SRAM (`0x1000xxxx`). ARM code is Thumb, so the addresses here are even;
 add 1 to call one. FINDINGS.md already has the render loop, framebuffers, image widget, event post, the key codes
 scanned on the unit, Focus View and the DSP meter; this note builds on those. Related notes:
+[screens.md](screens.md) (the 6-knob parameter panel, every view, layer and overlay, the block inspector and the
+other editing screens), [helixcore.md](helixcore.md) (the core object behind the parameters, its IR table),
 [global_settings.md](global_settings.md), [footswitches.md](footswitches.md) (per-preset labels and colours),
 [panel.md](panel.md) (what the panel MCU does with the LED and strip records), [fonts.md](fonts.md) (text and
 fonts), [pictures.md](pictures.md) (the picture store) and [peripherals.md](peripherals.md) (Global EQ, tempo,
@@ -62,7 +64,7 @@ sequenceDiagram
     and 15 overlays**. App init `0x280933bc` registers 8 views, 12 layers and 3 overlays, leaving 55, 9 and 12 free.
   - `0x2808a854` / `0x2808a8b4` / `0x2808a914` (view / layer / overlay) check that the node is in its pool, set or
     clear a state bit, then call the node's handler [emulated]. Every layer shares the paint `0x28090090`, which
-    draws the 6-knob parameter panel (`0x280cc764`).
+    draws the 6-knob parameter panel (`0x280cc764`); the panel and its setters are in [screens.md](screens.md).
   - Current nodes: view `0x28185244`, layer `0x2818523c`, overlay `0x28185238` (`0x28092934(n)` tests overlay n);
     current view index byte `0x28185241`.
 - **The eight views.** [verified offline] Nav index (the argument of `0x28092b54`) -> node variable (filled by app
@@ -81,11 +83,14 @@ sequenceDiagram
 | 6 | `0x2818f7a0` | tuner | `0x2818f73c` |
 | 7 | `0x281887f8` | Global EQ | `0x28188710` |
 
-- **Layers.** [verified offline, except 3, 5 and the role of 9: inferred] 1 block inspector (title bar + 6-knob
-  panel), 3 save / rename inspector, 4 Global Settings page, 5 setlist inspector, 6 Command Center inspector, 7 tuner inspector,
-  8 Global EQ inspector (`0x280c2a14`), 9 a confirmation panel (`0x280d8894`, below), 10 tempo inspector
-  (`0x280ddf50`), 11 Controller Assign, 12 Bypass Assign. Layer 2 is unidentified. Overlays drive the footswitch
-  scribble strips and LEDs [inferred].
+- **Layers and overlays.** [verified offline: app init's registrations and the nav switch] Layers: 1 block
+  inspector (title bar + 6-knob panel), 2 Menu, 3 save / rename inspector, 4 Global Settings page, 5 setlist
+  inspector, 6 Command Center inspector, 7 tuner inspector, 8 Global EQ inspector (`0x280c2a14`), 9 the
+  confirmation panel (`0x280d8894`, below), 10 tempo inspector (handler `0x280ddf4c`, body `0x280ddf50`),
+  11 Controller Assign, 12 Bypass Assign. Layers 2 and 10 open as popups: they leave the nav switch's "previous
+  layer" alone. Overlays drive the footswitch scribble strips and LEDs: 0 performance view, 1 block picker
+  [inferred: not read], 2 parameter edit. Each node's paint, handler, data and init, and what each screen does, are
+  in [screens.md](screens.md).
 - **Navigation.** [verified offline] To ask for a view, call `0x28092b54(view 0..7)`; for a layer,
   `0x28092bac(layer 1..12)`; for an overlay, `0x28092c04(overlay)`. Each call sets a bit in the mask `0x2818f830`
   and wakes the app task `0x2808ff54`, which drains its work items under the listener mutex; `0x2808f724` applies the
@@ -113,15 +118,18 @@ sequenceDiagram
     joystick down / left / right, 12..17 knob 1..6 press, 18 preset knob press, 19 joystick press, 31 TAP,
     `0x20..0x2C` footswitches. From the code [verified offline]: 8 is joystick up; in the browser 3 jumps to Amp.
   - **4 = Bypass**: on the home view and in the browser a release toggles the block's bypass [verified offline]. The
-    block inspector's key listener `0x280afffc` arms a flag on press. On a hold, the app listener `0x280919d8`
+    block inspector's key listener `0x280afffc` arms a flag on press; a knob press while it is held removes that
+    knob's controller assignment [verified offline]. On a hold, the app listener `0x280919d8`
     toggles the byte read and written by `0x281506ac` / `0x281506d4`, the Global EQ on/off getter and setter
     [verified offline], so a BYPASS hold turns Global EQ on or off [inferred: `0x280919d8` is not fully read]. The
     on-unit key scan saw no clear effect from 4 or 8 on the home view (open question 7).
   - **5 = Action**: in the Global Settings page inspector (`0x280c3838`) a press and release toggles the restore /
     factory-reset page (mode byte `+0x44`) [verified offline, emulated]. On the home screen it belongs to the block
-    inspector layer, not the home view [verified offline].
+    inspector layer, not the home view [verified offline]; its release opens the inspector's Action panel (copy,
+    paste, clear, favourite) [inferred for the view test].
   - **6 / 7 = page left / right**: Global Settings pages [verified offline, emulated]; in the block inspector a
-    release of 6 or 7 calls `0x280afcd0` / `0x280afde4`, and both together are a chord [verified offline].
+    release of 6 or 7 calls `0x280afcd0` / `0x280afde4`, and both together are a chord [verified offline]. At the
+    first or last page they move to the other half of a dual block [inferred].
   - Class 2 codes: 0..5 the six knobs, 6 the preset knob, 7 the joystick encoder [verified offline]. The app's key
     listener sets `0x28188dac` while the joystick is held down on the home view; the app's class 2 listener
     `0x2808ffbc` handles only code 7 and, while `0x28188dac` is set, sets `0x28188dad` ("turned while held"), which
@@ -203,8 +211,12 @@ displays) is in [panel.md](panel.md).
     setThumbSize `0x2808dcf0`, setBipolar `0x2808db84`, setVisible `0x2808ddb8`, paint `0x2808d2b4`.
   - The thumb sits at `x - anchor offset + value * (w - thumb w)`. Unipolar: fill colour left of the thumb, track
     colour right. Bipolar: track colour between the centre and the thumb, fill colour outside.
-  - The parameter panel (`0x280ce02c`) makes six bars of 118 x 4 at x `0x41 + 0x86 * k`, y `0x1a9`: fill `6b6b6b`,
-    track `4d4d4d`, thumb `979797`.
+  - The parameter panel (`0x280ce02c`) makes six bars of 118 x 4 at x `0x41 + 0x86 * k` (65 + 134k), y `0x1a9`
+    (425): fill `6b6b6b`, track `4d4d4d`, thumb `979797`.
+- **Knob columns.** [verified offline, emulated] Each of the six columns is, top to bottom: the **value** label at
+  y 398 (font 0, set by `0x280cde30`; the block inspector colours it in the block's category colour), the bar at
+  y 425, and the **name** label at y 457 (font 3, white, set by `0x280cd804`). The panel's layout, title bar, page
+  bar, title meter, messages and setters are in [screens.md](screens.md).
 
 ### The signal-flow (home) screen
 
@@ -263,17 +275,19 @@ Two objects: a grid model that mirrors the preset's blocks, and the view that dr
   takes the turn [inferred for that last part].
 - **Blocks.** The home view never creates or deletes a block; it only moves them in move mode. Adding is "select a
   slot, release the joystick, pick in the browser"; clearing goes through the browser (None) or the block
-  inspector's Action panel `0x280acb44` [inferred].
-- **Layer 9** (data `0x28180674`, handler `0x280d8894`): a confirmation panel for "Copy Snapshot" and "Swap all
-  assignments on footswitches" (`0x280d9570`, `0x280d9680`, `0x280bcb90`) [inferred: not read in full].
+  inspector's Action panel `0x280acb44` (knob 3 clears the block, knob 4 all blocks).
+- **Layer 9** (data `0x28180674`, handler `0x280d8894`): the confirmation panel. The kind byte `+0x1c` picks one of
+  seven questions (copy or swap snapshots, swap footswitch assignments, swap the up and down footswitches, clear
+  favourites, remove path 2 for preset spillover, reload the preset); knob 6 confirms through `0x280d8594`
+  (`0x280d9570`, `0x280d9680`, `0x280bcb90`), knob 1 cancels. The list is in [screens.md](screens.md).
 
 ### Other screens
 
 - **Global Settings, checked by emulation.** [verified offline, emulated] Running the page inspector on the stock
   image: page counts {4, 2, 2, 1, 1, 1} (`0x280c3e74`), keys 6 / 7 stop at the first and last page, and every knob
-  resolves to the setting ID in the stock page tables, except two on the first page: Preferences knob 6 (ID 128)
-  queues an app request carrying layer 9's data `0x28180674`, and MIDI/Tempo knob 6 (ID 15) depends on
-  `0x2809305c`. The inspector's header icons are the u32[6] at `0x280c3ea4` (not the grid's icons).
+  resolves to the setting ID in the stock page tables, except two on the first page: Preferences knob 6 (ID 128,
+  Preset Spillover) queues an app request carrying layer 9's data `0x28180674`, which is the confirmation panel's
+  spillover question [inferred], and MIDI/Tempo knob 6 (ID 15) depends on `0x2809305c`. The inspector's header icons are the u32[6] at `0x280c3ea4` (not the grid's icons).
 - **Global EQ (view 7).** [verified offline] A static picture, the title and the on icon; no curve is drawn. Its
   knobs are layer 8. See [peripherals.md](peripherals.md).
 - **Model browser.** [verified offline] View 1: data `0x28188eb8` (built by `0x280cc1bc`), handler `0x280cba0c`,
@@ -316,7 +330,8 @@ Two objects: a grid model that mirrors the preset's blocks, and the view that dr
 ### The knob step and the filter hook
 
 - **Knob step path.** [verified offline] There is no IR/NAM slot list. The slot is the block's first parameter
-  (1..128), turned with knob 1. A turn goes: inspector knob listener `0x280ae6d8` -> `0x280ab060` ->
+  (1..128), turned with knob 1; the knob shows the core's value text and the block title shows the IR's name
+  ([screens.md](screens.md)). The core side of this path is in [helixcore.md](helixcore.md). A turn goes: inspector knob listener `0x280ae6d8` -> `0x280ab060` ->
   `core_adjustParam` `0x2814b134` (takes the core lock) -> `core_stepParam` `0x2814ad70`, whose call to `0x28122a48`
   at `0x2814ae34` computes the new value. The value goes out through `0x28120ea4` for every parameter [emulated];
   `0x2813ba7c` then passes a notification (kind 6, sub `0x14`, block, parameter, value) to the core's callback.
@@ -330,11 +345,15 @@ Two objects: a grid model that mirrors the preset's blocks, and the view that dr
     `0x282c61d4`, shared by all knobs. A block-parameter knob turn uses layout 1 with the detent on.
 - **The IR path inside the knob step.** [verified offline, emulated] For category 15, knob 1 (IR Single, or Dual
   slot A) or parameter 6 (Dual slot B), after the value has gone out, `0x2813cc14` fills a `0x5c`-byte descriptor
-  (`+0` block id, `+4..+0x10` slot values A, B, A, B, `+0x14` / `+0x35` the IR id strings of A / B, `+0x58` count
-  1 or 2) and `0x2813cbc8` stores it in **the core's 4-entry IR table** at `core+0xa98` (stride `0x5c`, by block id
-  or the first free entry). Neither loads an IR into the DSP. Emulated: IR Single knob 1
-  gives (6, 0, 6, 0) count 1, IR Dual knob 1 (6, 9, 6, 9) count 2, Dual parameter 6 (5, 8, 5, 8); other parameters
-  and Amp blocks never reach this code.
+  (`+0` block id, `+4` / `+8` slot A / B as stored, `+0xc` / `+0x10` slot A / B resolved, `+0x14` / `+0x35` the
+  IR identity strings of A / B, `+0x58` count 1 or 2) and `0x2813cbc8` stores it in **the core's 4-entry IR table**
+  at `core+0xa98` (stride `0x5c`, by block id or the first free entry). The table holds **IR identity strings**
+  (`0x21` bytes each, the ids the IR store knows each IR by), not display names. Neither call loads an IR into
+  the DSP. Emulated: IR Single knob 1 gives (6, 0, 6, 0) count 1, IR Dual knob 1 (6, 9, 6, 9) count 2, Dual
+  parameter 6 (5, 8, 5, 8); other parameters and Amp blocks never reach this code.
+  - Readers: `0x2813818c` tells preset save and load whether a DSP has an IR block, and after an IR store change
+    `0x2813f74c` finds each entry's IR again by its identity string and moves the block's slot parameter to it
+    [verified offline; details in [helixcore.md](helixcore.md)].
 - **Filter hook.** [verified on a unit: PR #37 patches the 8-byte window at `0x2814ae30` that holds this call] Wrap
   the 4-byte call at `0x2814ae34`.
   - **Frame at the call** [verified offline, emulated]: r0 = `core+0x505c`, r1 = metadata (`sp+0x4c`), r2 = current
@@ -366,6 +385,8 @@ Two objects: a grid model that mirrors the preset's blocks, and the view that dr
   - New full-screen view: register it at boot. To show it, hide the current view and show yours. Register your
     listeners on show and unregister them on hide. Leave when Home is pressed.
   - Model column look: `0x280c9798` (row drawing) or `0x2814786c` (row name source).
+  - New editing screen: a new layer with the shared paint, driven through the panel setters
+    ([screens.md](screens.md)) [inferred].
 
 ## Hook points
 
@@ -376,24 +397,24 @@ Two objects: a grid model that mirrors the preset's blocks, and the view that dr
   +1 or -1)` [verified offline].
 - **Home repaint:** `0x280d3754(view, path)` then a view redraw (`0x2808a060(1, 0)`), or `0x280d5ef4`; the refresh
   alone loses the stock selection outline (FINDINGS.md) [verified offline].
+- **Editing screens** (block inspector knob value and title text, extra drawing on a layer, a new Menu entry): see
+  [screens.md](screens.md).
 
 ## Open questions
 
-1. How the parameter panel shows the IR/NAM slot value (number or name). Reading `0x280adca8` / `0x280aeda0`.
-2. Which jacks the four detect inputs are, and whether 7 (pin high) means a plug is in. A live read-only look at
+1. Which jacks the four detect inputs are, and whether 7 (pin high) means a plug is in. A live read-only look at
    `0x28175a90` while plugging cables, or class 5 events in the event log.
-3. What a mode-1 ring with a colour set looks like: the panel firmware turns it off, but the unselected preset
+2. What a mode-1 ring with a colour set looks like: the panel firmware turns it off, but the unselected preset
    rings were read in mode 1 with the Amp colour. Look at the unselected preset switches while reading
    `0x281751c0`.
-4. Who reads the core's IR table at `core+0xa98`. Static reading outside the UI, then the DSP memory reader.
-5. Which screen layer 2 is, and what Preferences knob 6 (layer 9's data, the confirmation panel) and MIDI/Tempo
-   knob 6 (`0x2809305c`) do. Reading `0x28092d4c` and `0x2809305c`. (View 7 is answered: the Global EQ screen.)
-6. Which button sends key code 3 (the browser treats it as "jump to Amp"), and a code-side confirmation of 18 and
+3. What Preferences knob 6 (layer 9's data, taken here as the spillover question) and MIDI/Tempo knob 6
+   (`0x2809305c`) do. Reading `0x28092d4c` and `0x2809305c`.
+4. Which button sends key code 3 (the browser treats it as "jump to Amp"), and a code-side confirmation of 18 and
    31, named from the unit scan only. A live event log while pressing each button.
-7. Keys 4 and 8 on the home view: the code makes 4 a bypass toggle on release and 8 a cursor up, but the on-unit
+5. Keys 4 and 8 on the home view: the code makes 4 a bypass toggle on release and 8 a cursor up, but the on-unit
    key scan saw no clear effect from either (its selection may have been an empty slot or an input / output stop).
    Press and release 4 with a real block selected, and 8 with the cursor on row B.
-8. What turns single-path mode on (`0x2818f624`) and what the grid's `+0x27` / `+0x29` flags mean. A static read of
+6. What turns single-path mode on (`0x2818f624`) and what the grid's `+0x27` / `+0x29` flags mean. A static read of
    the writers of `0x2818f624`, or a read-only look at the grid with a split preset loaded.
 
 ## Addresses
@@ -424,7 +445,7 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x2808a854` | view_setState | H | (node, bit, on): view pool 0x28175308..+0x600; calls node->handler(bit,on,data) |
 | `0x2808a8b4` | layer_setState | H | (node, bit, on): layer pool 0x281737d0..+0x210 |
 | `0x2808a914` | overlay_setState | H | (see the note) |
-| `0x2808a974` | view_register | H | (paint, handler, data) -> node 0x18 B appended to list 0x28175908 |
+| `0x2808a974` | view_register_calls | H | app init registration: views home, save 0x280cfb68/0x280cfc60, tuner 0x280dfaf8/0x280dfc6c, browser, setlist 0x280d12b8/0x280d1390, CC 0x280a53e0/0x280a5464, GEQ ... |
 | `0x2808a9d0` | layer_register | H | (paint, handler, data) -> list 0x281739e0 |
 | `0x2808aa2c` | overlay_register | H | (handler, data) -> 0x14-byte node {state, handler, data, prev, next} appended to list 0x281737a0; pool gives 15 nodes |
 | `0x2808ad58` | ui_categoryLedColour | H | (category, on) -> pointer to 3-byte R,G,B LED colour in table 0x2808ae40..0x2808ae8f (4 light orange, 5/6 yellow, 7 blue, 8 green, 9 dark orange, 10-13 violet ... |
@@ -472,7 +493,7 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x2808f724` | app_applyNav | H | view/layer/overlay switching from request mask 0x2818f830 |
 | `0x2808fe30` | app_onVolumePot | H | app-tk class 4 listener: code 0 -> global param 0x9d (157) = float (type 3) |
 | `0x2808fe58` | app_onTick | H | app-tk class 3 listener: ticks timed bypass actions (lists at 0x281807fc; +0x2c elapsed += 20, fire at +0x2a; set/toggle block bypass via 0x2813a7ec/0x2813a894) |
-| `0x2808ff54` | app_task | H | waits on 0x2817f2a8, takes the listener mutex (0x2808c268), drains work items (fn at +8), releases (0x2808c274) |
+| `0x2808ff54` | app_task | H | task 27, prio 59: created with entry 0 by app_taskSetup, entry set by app_init; runs app_postWork items |
 | `0x2808ffbc` | app_onJoystickTurn | H | app-ew class 2 listener: only code 7; if byte 0x28188dac set, sets 0x28188dad (read by editInsp knob listener and home view) |
 | `0x28090090` | layer_commonPaint | H | shared layer paint: draws the 6-knob parameter panel (0x280cc764) unless 0x28114aa0(); extra labels when the save view is up |
 | `0x280919d8` | app_onKey | M | dispatch read: press codes 1..4, 18, 19; release 0, 4, 12..17, 19; hold of 4 toggles global byte +0x244; handlers not all read |
@@ -482,10 +503,11 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x28092c04` | app_requestOverlay | H | (overlayIdx 0..3) |
 | `0x280933bc` | app_init2 | M | bl 0x28104274 (b.w presetMgmt_init 0x28106000) at 0x280934cc confirmed |
 | `0x280ab060` | editInsp_knobTurned | H | (view, knob, delta, accel) -> 0x2814b134 for block params |
-| `0x280ae6d8` | editInsp_onKnob | H | class 2 listener (codes 0..5 params, 7 joystick encoder) |
+| `0x280acb44` | editInsp_buildActionPanel | H | mode 1: 2 pages; knobs Copy, Paste, Clear, Clear all, Snapshot Bypass (On/Off value), Favourite; page 2 model defaults |
+| `0x280ae6d8` | editInsp_onKnob | H | mode 0: turn (press+turn after 3 counts = snapshot-assign step); mode 1 knob 5 snapshot bypass; mode 3 knobs 3/4; mode 5 knob 3 reorder favourite; code 7 joystick model ... |
 | `0x280afcd0` | editInsp_pageLeft | H | release of key 6 in the inspector: page +0x62 - 1 (or other block at page 0); with 7 held: chord |
 | `0x280afde4` | editInsp_pageRight | H | release of key 7: page + 1 while < pageCount-1 (+0x63) |
-| `0x280afffc` | editInsp_onKey | M | class 1: press 4/5/6/7 arm flags +0x90/+0x92/+0x93/+0x94; release 6 -> page left 0x280afcd0, 7 -> page right 0x280afde4; 12..17 knob presses; hold 12..17 |
+| `0x280afffc` | editInsp_onKey | H | class 1: hold 12..17 Controller Assign; release 12..17 reset/toggle, with BYPASS held remove the controller; ACTION modes; mode 1..5 knob-press actions; 6/7 pages; Home ... |
 | `0x280b2a38` | favorites_indexOfPosition | H | returns the favorite index linked to a block position, optionally re-matching via 0x280b2648 |
 | `0x280c2a14` | globalEQInsp_handler | H | layer 8 show/hide: registers encoder (0x280c235c) and button (0x280c27b8) listeners, sets up panel, reads on/off |
 | `0x280c3838` | gsInsp_onKey | H | GS inspector class 1: press+release 6/7 page left/right (bounded by g_gsPageCounts), 5 toggles mode +0x44 (factory-reset page) |
@@ -502,7 +524,10 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280cb84c` | modelListView_paint | H | view 6 paint |
 | `0x280cba0c` | modelListView_handler | H | view 6 show/hide handler |
 | `0x280cc1bc` | modelListView_init | H | (data = 0x28188eb8, literal 0x280936dc): zero 0x142c bytes, build rects/images/lists, register core-notify 0x280c9d78 |
-| `0x280ce02c` | paramPanel_setupWidgets | H | 6 value bars at x 0x41+0x86k, y 0x1a9, 118x4, colours 6b6b6b/4d4d4d/979797 |
+| `0x280cc764` | panel_paint | H | paints the panel: knob icons, title icons, page bar, titles, names, values, bars, title meter; only dirty+visible widgets |
+| `0x280cd804` | knobName_setText | H | (k, str): name label 0x281b8b5c+0x30k at (65+134k,457) anchor 4; font 0 if str has '\n', else font 3 |
+| `0x280cde30` | knobValue_setText | H | (k, str): value label 0x281b8ff0+0x30k at (65+134k,398) anchor 1, font 0 |
+| `0x280ce02c` | panel_resetStyle | H | re-applies colours/fonts of the page bar, titles, names, bars and values, hides knob icons |
 | `0x280d19f8` | sfModel_onTick | H | class-3 tick: counts +0x20 down; at zero calls mlist_refreshForBlock 0x2814babc for the selected block (not a Ghidra function) |
 | `0x280d1af8` | sf_colToPos | H | (path, col 0..15) -> block position 20*path + col+1 (row A) or 20*path + 11 + (col&7) (row B) |
 | `0x280d1b24` | sf_posToCol | H | (model, pos) -> column; input B -> split column, outputs -> merge column |
@@ -522,7 +547,7 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280d56e0` | homeView_setSnapshotIcon | H | (view, snapshot): +0x18bc picture 0x1ec + 2*snapshot (+1 when setting 73 Snapshot Edits = 1) |
 | `0x280d5ac0` | homeView_updateTitle | H | switches the title between preset number+name, "Bypass Assign" (layer 12, or editInspView mode 3) and "Controller Assign" (layer 11); +0x61 = 0/1/2 |
 | `0x280d5c30` | homeView_onEncoder | H | sfv-enc: code 6 steps the pending preset (+0x19a0, 30-tick delay); code 7 moves the cursor depending on setting 104 and the joystick-held flag 0x28188dac |
-| `0x280d5d14` | homeView_setEdited | M | (view, on): sets +0x186d and shows picture 0x18b at x 500 when the title is normal; called on block edits after boot (0x281802bc) unless busy; probably the edited mark |
+| `0x280d5d14` | homeView_setEdited | H | (view, v): writes the edited byte view+0x186d (0x2818da89) and shows/hides the indicator image view+0x1820; ignored when the app is not ready, or v=1 while busy |
 | `0x280d5ef4` | homeView_refresh | H | FINDINGS |
 | `0x280d6064` | homeView_onCoreChange | H | (see the note) |
 | `0x280d6be8` | homeView_paint | H | view 0 (signalFlowView) |
@@ -531,6 +556,7 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280d7488` | homeView_init | H | builds title labels, title icons, link icons, move icon and both paths' widgets (0x280d4400); +4 = change callback 0x280d6065 |
 | `0x280d837c` | tbl_blockPictures | H | u32\[19\]\[6\] picture ids per category: 0 normal, 1 selected in move mode, 2 selected, +3 bypassed (category 0 = 0x99) |
 | `0x280d8544` | tbl_pathY | H | u32\[2\] path centre y = 126, 270 |
+| `0x280d8594` | confirm_onKey | H | layer 9 keys: knob 1 cancel, knob 6 performs kind +0x1c (copy/swap snapshots, swap footswitches, clear favourites, spillover / path 2) |
 | `0x280d8894` | sfConfirm_handler | M | layer 9 handler (data 0x28180674): confirm panel for "Copy Snapshot" / "Swap all assignments on footswitches"; performs 0x280d9570 / 0x280d9680 / 0x280bcb90 |
 | `0x280d9570` | snapshot_copy | H | (model, dst, src, full) dst,src<8 -> copyRecord, notify 0x44115 {src,dst}; used by 'Copy Snapshot' (0x280d8594 case 0, full=1) and select |
 | `0x280d9680` | snapshot_swap | H | (model, a, b): swap two whole records (blocks, entries, tempo, LED, pedal, name, custom flag), both marked valid, current index follows, notify 0x44116 |
@@ -539,24 +565,33 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280ddf50` | tempoInsp_handler | H | layer 10 show/hide: listeners for buttons (0x280ddcdc), knobs (0x280ddedc), tick (0x280ddac4); knobs 3..6 = settings 13, 76, 14, 15/16 |
 | `0x281043e8` | core_selectedBlock | H | (&half) -> block id (thunk 0x28105668) |
 | `0x281043ec` | select_block | H | (pos, row): stores the selection and posts preset-manager message {3, 0x13, new pos, old pos, row, old row} |
-| `0x28104484` | preset_load | H | (setlist, preset): meters off, load via 0x28106e50, notifies 0x501/0x601/0x701 through 0x28105aa0; used by MIDI PC, editor, UI |
+| `0x28104484` | preset_load | H | (setlist, preset): meters off, event 0x0501, Spillover flips the live DSP, profiler, 0x28106e50, event 0x0601 or 0x0701 (0x0701 only when the Globals write of 0x1c/0x1d ... |
 | `0x28120ea4` | appDsp_setParamLocked | H |  |
 | `0x28122a48` | setting_step | H | (ctx, meta, cur{u8 kind,u32 v}, delta, out, layoutB, detent): kind 1 bool (sign of delta), 2 int (+delta, or delta*range/50 if range>0x80, clamp), 3 float (unit-class ... |
 | `0x28134220` | g_mlItemLists | H | ptr\[76\] |
 | `0x28134350` | g_mlItemCounts | H | u32\[76\] |
 | `0x28135070` | modelTab_costFits | H | <= 9000 |
+| `0x2813818c` | core_dspHasIrBlock | H | (h, dsp 0/1, 2 = either): true when one of the 4 IR-table entries (core+0xa98 stride 0x5c, word 0 block id) belongs to that DSP's 16 blocks; callers preset_serialize ... |
+| `0x28138f94` | helixCore_nudgeBlockRight | H | (h, pos): 0x2814412c(core, pos, pos+1) then notice 0x0d05 (pos, pos+1) and split / merge column notices; callers sfModel_moveLeftRight, edcmd35 |
+| `0x28139144` | helixCore_nudgeBlockLeft | H | as 0x28138f94 towards pos-1; callers sfModel_moveLeftRight, edcmd34 |
+| `0x28139e14` | helixCore_moveSplit | H | (h, pos in dsp*20+1..+9): fit check 0x2813ec30 with the current split descriptor, 0x28140800 places the split at that column, notice 0x0704 {pos}, 0x0904 on flow-state ... |
 | `0x2813a0c8` | core_getSplitBypass | H | (preset, path, &out) -> split element bypass via core+0x10ac (true = active) |
 | `0x2813a134` | core_setSplitBypass | H | (preset, path, on) -> appDsp_setBlockBypass on the path's split element |
-| `0x2813ba7c` | core_notifyParamChanged | H | builds notification {ctx, kind 6, sub 0x14, block id, query\[9\], value\[5\]} and calls core callback \[core+0x42b8\] if set |
-| `0x2813cbc8` | core_irTableStore | H | (core, desc): stores the 0x5c-byte desc in the core's 4-entry IR table at core+0xa98 (stride 0x5c), same block id or first free (-1); -0x13 when full |
-| `0x2813cc14` | core_irDescFillIds | H | (core, desc 0x5c): writes the IR identity strings of slot A (+0xc) to +0x14 and, if count +0x58 >= 2, slot B (+0x10) to +0x35 (0x2809ba84); no DSP traffic |
+| `0x2813a2a8` | helixCore_moveMerge | H | mirror of 0x28139e14 for the merge (descriptor core+0x1158, 0x28140ac8, notice 0x0804); callers sfModel_move*, edcmd2f_moveMerge |
+| `0x2813a7ec` | helixCore_getBlockEnabled | H | (h, pos, outBool): any element kind (input/output/split/merge/block); 0x2813d660 reads the element's bypass flag (0x2811f20c) and returns !bypass; empty -> 0; 16 callers ... |
+| `0x2813a894` | helixCore_setBlockEnabled | H | (h, pos, enabled): 0x2813d720 -> appDsp_setBlockBypass(appDsp, elem, !enabled); returns 1 if the state changed (then, with global setting 0x7f == 1 ... |
+| `0x2813ba7c` | core_notifyParamChanged | H | (core, pos, query9, value5): listener slot 6 (core+0x42b8) code 0x1406, record {+0 handle, +4 code, +8 pos, +0xc 9-byte param query, +0x15 5-byte packed value}; returns ... |
+| `0x2813cbc8` | core_irTableStore | H | (core, entry 0x5c): copies the entry into the IR table core+0xa98 at the slot with the same block index, else the first free (-1); -0x13 when all 4 are used (confirms ui ... |
+| `0x2813cc14` | core_irEntryFillIds | H | (core, entry): identity strings of slot A (+0xc) into +0x14 and, if count +0x58 >= 2, slot B (+0x10) into +0x35 (0x2809ba84); no DSP traffic (confirms ui verify) |
 | `0x2813e6f4` | core_buildPidItemTable | H | boot: preset id (<0x341) -> browser item pointer table (0x2813e7a8 literal) over all lists; later lists overwrite |
+| `0x2813f74c` | coreInt_irTableResync | H | for each IR-table entry: if the stored identity string no longer matches the slot, finds the IR by identity (ir_findSlotById), and if the block's IR Index param still ... |
 | `0x2814786c` | mlist_itemName | H |  |
 | `0x28147b58` | mlist_outputAvailable | H | (core, outIdx, &ok): 7 (Send 1/2) ok iff (DSP0/DSP1 +0xab4) & 0x13 == 0; 8 (Send 3/4) iff & 0x2c == 0; others always ok |
-| `0x28148a84` | block_assignModel | H | (ctx, blockId, desc) |
-| `0x2814ad70` | core_stepParam | H | IR path for category 15; filter hook at 0x2814ae34 |
+| `0x28148a84` | block_assignModel | H | movs r3,#0 ; b.w 0x28148908 (UI variant). Callers modelListView_enterMode / stepModel, app_280925e8 |
+| `0x28148fd4` | core_isIoOptionAvailable | M | (handle, option, out avail): null check then tail-call 0x28148f08; callers modelListView_drawBlockTypes4 / stepBlockType4, editInspView, app_28091f38 |
+| `0x2814ad70` | core_stepParam | H | re-checked: (core, element, paramRef, delta, outPacked, accel): current value (0x2813ee40), param record, setting_step (step+clamp, misnamed) ... |
 | `0x2814ae34` | hook_irNamFilterSite | H | bl 0x28122a48 inside core_stepParam (4-byte BL) |
-| `0x2814b134` | core_adjustParam | H | (ctx, blockId, query, delta, accel) |
+| `0x2814b134` | core_adjustParam | H | re-checked: (handle, position, paramRef, delta, accel): core lock, old value, core_stepParam, notify (core_notifyParamChanged) only if the packed value changed. Callers ... |
 | `0x2814b604` | mlist_updateAvailability | H | writes item+0x28 and 0x284e6660 per block |
 | `0x2814babc` | mlist_refreshForBlock | H | lock + 0x2814b604 |
 | `0x2814bb30` | mlist_initAvailability | H | boot (app init 0x28093962): all items available, sub bits for non-empty lists, item+0x2c = DSP cost (block_cost_get) |
@@ -576,12 +611,13 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x28185238` | g_currentOverlayNode | H | current overlay node, compared by app_isOverlay / app_onPedal |
 | `0x2818523c` | g_currentLayerNode | H |  |
 | `0x28185244` | g_currentViewNode | H |  |
+| `0x28185254` | g_editInsp | H | block inspector data 0xac B (layout in findings.txt part 3) |
 | `0x28188dac` | g_joystickTurnedHeld | H | set by app_onEncoder 0x2808ffbc when the joystick turns while held; blocks the browser open on release |
 | `0x28188eb8` | g_modelListView | H | view data struct |
 | `0x2818a2e4` | g_modelBrowserNode | H | node variable of nav view 1 (model browser); 0x2818c100 setlist (nav 4), 0x28180670 Command Center (nav 2), 0x281887f8 Global EQ (nav 7), 0x2818f7a0 tuner (nav 6) |
 | `0x2818c104` | g_sfModel | H | signal-flow model (0x118 B): +0 change callback, +4 tick listener, +0x20 reselect countdown, +0x21/+0x23 split/merge column per path, +0x25 row B in use, +0x2b split ... |
 | `0x2818c21c` | g_homeView | H | home view struct 0x19bc B (layout in findings.txt part 1) |
-| `0x2818f624` | g_singlePathMode | M | when 1 the home view lays out and paints only the path in byte 0x28093ed0 (rows at y 162/234); what sets it not traced |
+| `0x2818f624` | g_presetSpillover | M | setting 128 mirror (Preset Spillover; UI string "Preset\nSpillover"): alternate DSPs on preset load |
 | `0x2818f830` | g_navRequestMask | H |  |
 | `0x2818f8b8` | g_irMutex | H | IR table mutex |
 | `0x281f1f58` | g_selection | H | +0xd8 u32 selected block position, +0xdc u8 row flag (pos 10 row 0 = split icon, pos 19 row 0 = merge icon); under dsp_model_lock |

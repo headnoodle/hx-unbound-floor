@@ -14,11 +14,11 @@ The host message loop (one per DSP):
 
 ```mermaid
 flowchart TD
-    A["open the host link sw:006093a8"] --> B["read the header: type and length, then w1"]
+    A["accept the host link sw:006093a8, write the hello word"] --> B["read the header: type and length, then w1"]
     B --> C{"type in 1..40 and listed in DM 0xC7EB6?"}
     C -- no --> E["status -43"]
     C -- yes --> D["handler reads its payload and checks the slot"]
-    D --> F["reply: w1, status, data"]
+    D --> F["lock DM 0xC7FE3, write the reply w1, status, data into the outgoing ring, flush, unlock"]
     E --> F
     F --> B
 ```
@@ -37,11 +37,11 @@ flowchart TD
   pair-swapped (the chip takes the high 16 bits of each stream word first) and does not load the external code: add
   it as its own block at `sw:00600000` (short-word = 2 x normal-word address), where the **low** 16 bits of each word
   are the first parcel. Without it, calls into it show as flow into non-existing memory.
-- **Host message loop** `sw:001780a8` (switch at `sw:0017814c`). [verified offline] It opens the host link
+- **Host message loop** `sw:001780a8` (switch at `sw:0017814c`). [verified offline] It accepts the host link
   (`sw:006093a8`), reads a 2-word header `{type << 24 | length, w1}` and dispatches types 1..40 through the table at
   `DM 0xC7EB6` (index type - 1); unlisted types go to `sw:0017814e`. Every message gets a reply
   `{w1, status, data...}`. The payload reader `sw:00177f42` reads the handler's fixed header words, then the rest into
-  the handler's buffer.
+  the handler's buffer. The loop handles one message at a time (see "The host link" below).
 - **Status codes.** [verified offline] -43 unknown type, -33 slot id of 1024 or more, -4 slot not ready, -42 payload
   too long, -41 short read, -46 out of range (IR slot, cache range), -3 unsupported sub-command or query.
 - **Slot tables.** [verified offline] `slot_obj[1024]` at `DM 0x12E64FC` (object pointer) and `slot_ready[1024]` at
@@ -49,8 +49,8 @@ flowchart TD
   the slot is ready.
 - **Threads.** [inferred] Apart from the background loop at the end of `dsp_main` (`sw:0017461e`), everything runs
   as threads created by `sw:0012c679` and woken by semaphores: the audio frame thread `sw:00177d2d` (it waits on
-  `DM 0xC74D4`, posted by the audio DMA callback `sw:00177d1d`), the host message thread `sw:001780a8`, the control
-  and deferred-work threads.
+  `DM 0xC74D4`, posted by the audio DMA callback `sw:00177d1d`), the host message thread `sw:001780a8` (priority
+  `0x55`), the control thread and the event thread `sw:0017be25` (priority 8), which runs the deferred events.
 
 ## Handlers for the types the ARM sends
 
@@ -69,8 +69,8 @@ flowchart TD
   parameter it selects an enable bit (word param / 32, bit param mod 32) and the render list is rebuilt.
 - **`0x08`** `sw:00178544`: `{slot, param}`: the class getter writes up to `0x40` words; the reply carries them.
 - **`0x0E`** `sw:0017878b`: `{slot, output id, key}`: adds a listener with the notify callback `sw:00177fdb` and the
-  ARM's key. The callback writes `{DM 0xC7EB2, n + 2, key, output id, values...}` to the host stream, only when the
-  stream has room (a full stream skips the update).
+  ARM's key. The callback writes `{DM 0xC7EB2, n + 2, key, output id, values...}` to the host stream when the
+  outgoing ring has n + 4 free words; otherwise the update is dropped (see "The host link").
 - **`0x0F`** `sw:00178807`: `{slot}`: removes every listener of the object that uses that callback (`sw:006099fd`).
 - **Cache types.** `0x10` `sw:00178867` replies `{-1, 0x400000}` (the cache size in words); `0x11` `sw:00178875`
   writes the payload to `DM 0xEE64FC + offset` (the key is not used); `0x12` `sw:001788ef` only replies 0; `0x27`
@@ -102,6 +102,38 @@ flowchart TD
 - **`0x20`** `sw:00178aa1`: an info query `{id}`: 1 a fixed 32-bit constant, 2 100 minus the idle percentage at
   `DM 0xC3B9B` (below), 3 the sample rate (48000), 11 the word at `DM 0xC4882`, 12 the deferred queue's capacity and
   peak fill (the peak is cleared by the read), 13 a short string; 4..10 get -3. [verified offline]
+
+## The host link
+
+[verified offline unless marked]
+
+- **The link object** `DM 0xC7F62` runs the same stream-port code as the ARM's side of the link. `sw:0060b534`
+  builds it (`sw:00609578`), starts the host thread and sets up the reply mutex `DM 0xC7FE3`. It has two rings of
+  `0x1000` words, incoming at `DM 0xED7000` and outgoing at `DM 0xED8000`, and four calls: read `sw:00176c88`,
+  write `sw:00176dd5`, skip `sw:00176db5` and flush `sw:00176ef4`.
+- **Flow control.** Each side sends only as far as the other side's reader has read plus the size of its incoming
+  ring. The DSP widens the ARM's window as the host loop reads (4 bytes per word read) and sends only inside the
+  window the ARM grants as the ARM's receive task reads. Outgoing ring space comes back only after the data has gone
+  out on the link.
+- **The host loop is strictly sequential.** It accepts the ARM's connect, writes the one-word hello `0x7D65EAE5`,
+  then per message: read the 2-word header (waiting while the incoming ring is empty); run the handler, which reads
+  its own payload; lock `DM 0xC7FE3`; write the reply into the outgoing ring; flush (this only queues the send and
+  never waits); unlock; read the next header. So the next message is read only after the previous reply is in the
+  ring (not yet on the wire). Any negative link result resets the link (`sw:00609687`) and the loop accepts again.
+- **The reply write waits while the outgoing ring is full.** It waits for free space with no time-out, holding
+  `DM 0xC7FE3`, and nothing more is read meanwhile. While the ring has room the loop never waits.
+- **Notifications are dropped when the ring is full.** The subscription callback `sw:00177fdb` runs on the event
+  thread, takes `DM 0xC7FE3` and drops the update, with no retry, when the outgoing ring has fewer than n + 4 free
+  words. With live meters and an ARM that is not reading, the meters keep the ring nearly full. If the host loop is
+  waiting in a reply write, the next notification waits for the mutex, so the event thread stops handling deferred
+  events; the audio frame thread takes neither lock and keeps rendering the current graph [the audible result
+  inferred].
+- **No time-outs or heartbeat on either side.** The ARM connects with both time-outs off (`0x1000e1c8`), so its
+  connect request carries no time-out flag, and the DSP then turns its own receive time-out and heartbeat off. A
+  waiting reply write ends only when the link is reset: a close from the ARM or an error from the lower link.
+- **For a feature.** [inferred] The DSP answers only as fast as the ARM's receive task reads. If that task stops
+  reading while the ARM keeps sending, the DSP's outgoing ring fills, the host loop stops reading, its incoming ring
+  fills, and then the ARM's sender waits as well; keep the receive path free of waits on locks that a sender holds.
 
 ## Rendering and the block calling convention
 
@@ -301,6 +333,7 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 
 | Address | Name | | What |
 |---|---|---|---|
+| `0x1000e1c8` | dspMgr_connectDsp | H | dsp 0 -> link 0x110, dsp 1 -> 0x210, ctx client = 0x28156D38 + dsp*0xA4A8; flags 0, so the DSP links have no timeouts |
 | `sw:00124204` | fault_stop | M | Stores the error code, clears DM 0xC74E0..(0x4E0 words), writes markers, loops forever |
 | `sw:0012632e` | graph_render | H | Saves the caller's whole register file (sw:1254EB/1255E1), walks the root member table's active render list (+7 base, +8 count) via sw:126373, restores |
 | `sw:00126373` | render_list_run | H | DO loop over render-entry pointers (I7 circular, L7 = count): I15=E\[3\], I0=E\[4\], I8=E\[5\], I1=E\[6\], I2=E\[7\], I3=E; CALL (M15,I15) with M15=0 |
@@ -316,10 +349,16 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `sw:0012c088` | prim9c51_process | H | Primitive 0x9C51 (stock stereo \[0,1>0,1\], registry 0x2005C8) process 0x8EAD8: veneer -> C sw:17BFB7 |
 | `sw:0012c679` | thread_create | M | (tcb R4, entry R8, prio R12): used for the frame thread (177D2D, tcb DM 0xC74A3) and the host message thread (1780A8, from sw:60B534) |
 | `sw:0017461e` | dsp_main | H | Start-up calls (app init 60B846; last, sw:124405 clears FLAGS bit 6, a flag pin), then the background idle-measurement loop at sw:17470C |
+| `sw:00176c88` | msp_read | H | vtbl\[0\]: waits on obj+1 while the rx ring is empty and state is 3; copies or skips; adds 4 x words read to obj+0x6F and queues the tx job to send the window update. |
+| `sw:00176db5` | msp_skip | H | vtbl\[2\]: discard n received words (read with no destination); -43 on bad args. |
+| `sw:00176dd5` | msp_write | H | vtbl\[1\]: while words remain: state != 3 -> -4; tx ring free 0 -> queue tx job, wait on obj+1 (no timeout); else copy. Returns n. Blocks the caller for as long as the ... |
+| `sw:00176ef4` | msp_flush | H | vtbl\[3\]: arg 0: queue the tx job if data is pending, no wait (used by host loop and notify). Arg != 0: wait until nothing is pending. |
+| `sw:001770cf` | defq_push | H | Adds a deferred record with interrupts masked only (no mutex); returns -9 when full. Producers never wait. |
 | `sw:00177d1d` | audio_dma_cb | M | Callback registered by sw:60B27E: posts semaphore DM 0xC74D4 that the frame thread (sw:177D2D) pends on |
 | `sw:00177d2d` | audio_frame_loop | M | Per-block loop: counts blocks in DM 0xC7EA1/0xC7EA2, runs graph_render (12632E) when DM 0xC74A2 != 0, else the alternate path |
 | `sw:00177f42` | msg_read_payload | H | (stream, len, hdrbuf, nhdr, tailbuf, maxtail): reads nhdr words into hdrbuf and the remaining len-nhdr words into tailbuf; error -42 if len > nhdr+maxtail (rest ... |
-| `sw:001780a8` | host_msg_loop | H | Task loop: opens the host link (6093A8), reads a 2-word header {type<<24/len, token}, dispatches type 1..40 through DM 0xC7EB6 (index type-1), and answers EVERY message ... |
+| `sw:00177fdb` | notify_output_cb | H | Listener callback: lock 0xC7FE3; drop if tx ring free < n+4; else write {DM 0xC7EB2, n+2, key, outputId} + n values, flush(0); short write -> fault stop 124204. |
+| `sw:001780a8` | host_msg_loop | H | Host thread (prio 0x55): accept, hello word 0x7D65EAE5, then per message: read 2-word header, run handler, lock DM 0xC7FE3, write reply {token, status, data}, flush(0) ... |
 | `sw:0017825f` | msg02_reinstantiate_slot | M | {slot, x}: obj must exist; ready=0; api_reinstantiate(obj,x): for the root object x-0x600000 selects the root entry to rebuild (graph_reinstantiate), otherwise ... |
 | `sw:001782de` | msg03_apply_class_blob | H | {slot} + blob into 0xED9000 (max 0xD4FB words); needs an existing slot object (made by 0x18/0x01/0x04); ready=0; api_apply_class_blob(blob,obj,n): blob word0 must be 3 ... |
 | `sw:0017835c` | msg04_bind_member_slot | H | {parentSlot, memberIdx (1-based), newSlot}: slot_obj\[newSlot\] = member memberIdx of the parent object (obj+0x1D member table, 8-word entries, entry+2 = object) ... |
@@ -351,6 +390,11 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `sw:0017a3e1` | id_trie_lookup | H | 16-way nibble trie lookup (table, id) -> record pointer; used for primitives (DM 0x9DA51) and ops (DM 0xC7FE9) |
 | `sw:0017b300` | sdram_pools_init | H | Clears and registers 6 more SDRAM pools at DM 0xE39FB.. ({base,end,cur}): 0x12E7D2A..0x135DF30 (+0x2E words at 0x12E7CFC); highest statically used SDRAM address 0x135DF2F |
 | `sw:0017bb1a` | api_apply_class_blob | H | First check: blob word 0 must be 3 (else error); then flag bits of word 1 select the relocation pass |
+| `sw:0017be25` | event_thread | H | Thread prio 8 (created in dsp_app_init 60B892): pend sem DM 0xE3CBF, lock API lock DM 0xE3C9E, defq_dispatch(0xE3CA4), a second queue DM 0xE3CB2 (17753A), unlock, repeat. |
+| `sw:006093a8` | hostlink_accept | H | (was hostlink_open) Resets both rings, waits on the condition for a SYN (state 1), sets own receive limit obj+0x6F = 4 x rx free, state 3, queues SYN-ACK. |
+| `sw:00609578` | hostlink_init | H | MsgStreamPort init (DSP copy of PODPlay MsgStreamPort.c): rx ring obj+0x10, tx ring obj+0x18, condition obj+1, vtable DM 0xC6872, lower-link client obj+8 with event ... |
+| `sw:00609687` | hostlink_reset | M | Closes the link after an error (state handling, wakes waiters); read in part. |
+| `sw:0060b534` | host_thread_setup | H | Clears slot tables, creates the host thread (entry 1780A8, prio 0x55, TCB DM 0xC7EA5), inits mutex 0xC7FE3, builds link object 0xC7F62 (609578, buf 0xED7000, 0x1000 + ... |
 | `sw:0060b6c1` | prim_registry_init | H | Inits trie DM 0x9DA51 (nodes from 0x200910) and inserts the first 0xCA = 202 records at 0x200000 (count at sw:60B6CF: R2 = 0x650), then mem_init |
 | `sw:0060b7b4` | id_trie_insert | H | Inserts (id, record) into a nibble trie, allocating 0x20-word nodes |
 | `sw:00613387` | prim822_set_param | H | Stomp 0x611DDD role (registry +4, obj\[0x22\]): (pid, valueptr, obj): pid 5..0x90 -> DM\[pid\], DM\[3\]=1; pid 2..4 -> DM\[0..2\] (+PM\[0..2\] when DM 0xC74A0 set); pid ... |

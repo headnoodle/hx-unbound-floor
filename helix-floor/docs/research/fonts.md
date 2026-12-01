@@ -206,7 +206,7 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x2808e43c` | textList_init | H | list {count, selected, x, y, row step, anchor, u8 font, u8 selected font, colour, labels*, nodes*, buffers**, buffer size}: one label per row |
 | `0x2808ee38` | gui_lock | H | mutex 0x28178e6c |
 | `0x2808ee44` | gui_unlock | H |  |
-| `0x280ab4ac` | editInspView_280ab4ac | M | value text: drops the last character while its font-0 width > 130 px (decompiled stack aliasing) |
-| `0x280abe2c` | editInsp_buildTitle | M | IR name in the title: shortened with "..." while the font-3 widths of the title parts exceed 789 px |
+| `0x280ab4ac` | editInsp_showSetting | H | (view, k, settingId, withName) shows a global setting on knob k: value text on the value label (trimmed to 130 px), long label on the name label; greys per I/O rules |
+| `0x280abe2c` | editInsp_buildTitle | H | (desc, typeInfo) title 1 category name/colour, icon A, title 2 model/favourite/split/IR name (trimmed to 789 px), icons B/C; learn / assign texts |
 | `0x28177ae4` | g_blitLineScratch | M | keyed blit's row buffer; next referenced object at 0x28178e6c (5000 B, enough for 800 px) |
 | `0x2971b950` | g_fontTables | H | per font id (stride 0x604): tracking word, then 128 x {width, height, Entry 9 item} (item -1 = none); next object at 0x2971d764 |

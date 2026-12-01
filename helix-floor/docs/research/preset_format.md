@@ -175,10 +175,10 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280fba40` | preset_serializeRest | H | key 3 (0x280c145c), key 4 (0x280aa63c), key 2 (0x280a35c4), key 5 (map16 of 86 settings ids from u16 table 0x280fef58, id 16 from the core), key 6 {0x62 selected block ... |
 | `0x280fdb94` | preset_serialize | H | top fixmap (9 + IR present), key 7, key 0 (DSP0), key 1 (DSP1) via signalFlowPack_28101560, then 0x280fba40; fills table words 0,8,1,2 |
 | `0x280fdc74` | preset_serializeAlt | H | alternation-mode variant: key 0 = live DSP (0x28093ed0), key 1 = stored records of the other DSP or nil |
-| `0x280fdeb4` | editbuf_load | H | editor 0x15 loader: sections by table words (key6 and key10 to end of blob), each section falls back to its own default; never reads key 7 or key 12 |
+| `0x280fdeb4` | editBuffer_applySections | H | editor 0x15 apply: bulk begin, key1 then key0 paths, bulk end, FS, controllers, CC, key 5, 0x280fc484, snapshots; each section fails on its own |
 | `0x280fe228` | preset_remapIrListByMd5 | H | key 12 array -> core+0xc08 remap; no key check; array length not bounded by 128 |
-| `0x280fe314` | preset_loadEmpty | H | fallback when a path cannot be applied: clears both DSPs (0x28137c88), default FS, controllers, CC, snapshots, selection |
-| `0x280fe4e0` | preset_loadFromFile | H | stored-preset loader: key12 IR remap, key1 -> DSP1, key0 -> DSP0 (raw first, then normal, then legacy parser 0x280fd560), key5, key3, key4, key2, key6, key10; error from ... |
+| `0x280fe314` | preset_resetDefaults | H | clears both DSPs (Spillover: the live one), selection 1 (or 0x15), settings push, FS/controller/CC/snapshot defaults, default I/O |
+| `0x280fe4e0` | presetFile_applyStored | H | stored-preset loader: bulk begin, key 12, DSP1, DSP0, key 5, bulk end (point depends on EXP setting 2 / pending MIDI snapshot), FS, controllers, CC, selection ... |
 | `0x280fef58` | presetScopeSettingIds | H | u16 list of settings saved per preset: 0x10, 0x2d..0x38, 0x1e, 0x6f..0x74, 0xfc..0x11f, 0x146..0x160, 0x17c, 0x17d, 0x86 |
 | `0x280ff518` | signalFlow_unpackParams | H | (see the note) |
 | `0x280fff68` | signalFlow_packBlockBody | H | fixmap 5 {24 model map, 9 kind, 10 on, 11 params, 12 second params or 27 IR MD5 cstring for kinds 0x13-0x15} |
@@ -189,15 +189,15 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x28103f2c` | presetFile_sectionSizes | H | sizes from the 12-word table: key7=w1-w8, key0=w2-w1, key1=w3-w2, key3=w4-w3, key4=w5-w4, key2=w6-w5, key5=w7-w6, key6=w9-w7, key10=w10-w9, key12=size-w11; raw layout ... |
 | `0x28104164` | presetFile_open | H | opens the Presets (or Marketplace) file: checks byte0 & 0x1f == 9 and "l6-helix", reads the table string (length from the file, unclamped) to desc+0xa0, computes section ... |
 | `0x28104358` | preset_rename | H | renames in the setlist file only (the preset file holds no name) |
-| `0x28106a24` | editbuf_loadBlob | H | checks magic, reads the table (clamped), calls 0x280fdeb4, then key 6 |
-| `0x28106af4` | preset_writeFile | H | rewrites the stored file from the live models: "l6-helix", zero table, 0x280fdb94 (or 0x280fdc74 in the alternation mode), seek back, final table |
-| `0x28106c54` | rawPreset_writeFile | H | writes the Raw Presets file (0x280fc29c / 0x280fc398) |
-| `0x28106d8c` | preset_loadSlot | H | opens the file, loads; on error deletes the raw file and reloads; on 1 rewrites the normal file (0x28106af4) and the raw file; builds the raw file when missing (flag ... |
+| `0x28106a24` | editBuffer_apply | H | checks "l6-helix", reads the offset table (clamped), 0x280fdeb4, then key 6 selection via 0x280fc5fc + 0x281043ec |
+| `0x28106af4` | presetFile_write | H | writes the stored file of a slot (marketplace target: deletes user + raw, writes marketplace store); writer 0x280fdb94, Spillover 0x280fdc74; table rewritten after a ... |
+| `0x28106c54` | rawPreset_write | H | writes the raw cache file (writer 0x280fc29c, Spillover 0x280fc398) |
+| `0x28106d8c` | presetFile_loadStored | H | open normal (+raw if any), 0x280fe4e0; error with raw -> delete raw and retry from normal; result 1 -> rewrite file; writes raw when missing; always returns 0 |
 | `0x28137c88` | core_clearAllPaths | H | clears both DSPs (0x28143150 for 0 and 1) and resets |
 | `0x2813c564` | helixCore_kindFitsPosition | H | may record kind k go to an element of this kind: block positions take 6/7, kind 8 (empty) fits anywhere, path kinds per tables |
 | `0x281410f4` | core_modelDescFromRecord | H | record model fields -> descriptor; unknown preset id -> -302 (free id: 0x2813e408 gives -21) |
-| `0x28144f50` | helixCoreInt_applyBlockEdit | M | block edit / snapshot funnel; IR name -> slot |
-| `0x28146c14` | core_applyDspRecords | H | applies 20 records to one DSP; any block failure aborts that DSP's load; looper (type 7) limited to one DSP (core+0xa94) |
-| `0x2818f624` | g_singlePathMode | M | when 1 the home view lays out and paints only the path in byte 0x28093ed0 (rows at y 162/234); what sets it not traced |
+| `0x28144f50` | coreInt_applyPositionRecord | H | (core, elemRef, rec 0x122): applies one preset-format position record: type 8 none; 0/1 input/output source/dest (0x28141758 / 0x281418e0) + params; 2/3 split/join ... |
+| `0x28146c14` | core_applyDspRecords | H | (confirms preset entry) (core, dsp, records\[20\] at image+1): mutes the DSP root, finds the looper record (type 7): decides keep / move / recreate (0x28141adc ... |
+| `0x2818f624` | g_presetSpillover | M | setting 128 mirror (Preset Spillover; UI string "Preset\nSpillover"): alternate DSPs on preset load |
 | `0x2818f8c0` | g_irTable | H | 128 x 0x70: +0 ch,+1 lenClass,+4 checksum,+8 name\[64\],+0x49 id\[33\],+0x6c present |
-| `0x284e575c` | presetIdInfoTable | H | per-preset-id model info pointers (0 = free id); 380 points to 0x1001f184 on the NAM image |
+| `0x284e575c` | modelInfoTable | H | model id (<= 0x340) -> model info pointer; info byte 0 = block type (0x0F legacy cab, 0x11 amp, 0x1F / 0x20 cabs ...) |

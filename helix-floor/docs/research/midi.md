@@ -67,8 +67,9 @@ flowchart TD
   - A Universal Identity Request gets a reply.
 - **MIDI input is off during an editor session.** [verified offline] `0x28110668(on)` writes `0x28110744`. The
   editor's session pseudo-command 0xFF passes 0 and 0xFE passes 1 (editor_protocol.md), so the Floor ignores all
-  incoming MIDI while HX Edit holds a session. Separately, `0x28093018` returns the busy byte `0x2818a325`, and MIDI
-  requests are dropped while it is set.
+  incoming MIDI while HX Edit holds a session. Separately, `0x28093018` returns the busy byte `0x2818a325`, and a MIDI
+  preset request made while it is set stays pending until the app task can act on it
+  ([preset_load_save.md](preset_load_save.md)).
 - **CC filter.** [verified offline] `0x280c8720` sends CC 0-3, 32 and 49-81 to the global map `0x280c7d98`. Every
   other CC (4-31, 33-48, 82-127) goes to the controller layer as `ctrl_apply(0x28180750, 18, cc, value/127)`, or to
   learn (`0x280a9110`) when learn is armed (controllers.md).
@@ -82,7 +83,7 @@ flowchart TD
   - CC 68 tuner on/off; CC 69 snapshot (0-7 select, 8 next, 9 previous) through `0x280db1ec`; CC 71 footswitch mode;
     CC 72 preset up/down (deferred load).
   - **CC 75-80 set parameters 1-6 of the selected block**, following the knob page, scaled to each parameter's range.
-  - CC 74 reaches the preset-save path (`0x281043b4`, `0x28104618`) [inferred]. CC 81 raises a deferred action whose
+  - CC 74 (any value) saves the current preset (`0x281043b4`, `0x28104618`) [verified offline]. CC 81 raises a deferred action whose
     meaning is open.
 - **Key ring and deferred work.** [verified offline] The ring `0x281b8780` holds 32 entries of {key code, value}
   (read index `0x281b87c0`, write index `0x281b87c1`). The pending block `0x281b8840` holds the looper command (+0),
@@ -125,8 +126,7 @@ flowchart TD
 
 ## Open questions
 
-- **CC 74 and CC 81.** CC 74 reaches the preset-save path; CC 81's action is unknown. Settle with a static read,
-  then a MIDI test on a unit.
+- **CC 81.** Its deferred action is unknown. Settle with a static read, then a MIDI test on a unit.
 - **The identity reply.** The code answers a Universal Identity Request, but the 2026-11-06 auto-tester saw no reply
   over USB. Settle with a static read of the reply's send path (port and conditions) and a test on DIN.
 - **The DIN byte parser `0x10006f28` and the clock-send task `0x2809cc8c`.** A static read settles both.
@@ -151,13 +151,14 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x28092fac` | app_postWork | H | Queue a signal {link,link,callback} on the app work list 0x2817f2b4 and wake sem 0x2817f2a8 unless already queued |
 | `0x28093018` | app_isBusy | H | Returns byte 0x2818a325; MIDI and other async requests are dropped while it is set |
 | `0x2809cbb4` | midiClk_rxTick | H | Queues an 8-byte clock event {port 0 USB/1 DIN, kind 3, -, -, u32 time} into ring 0x28196948 (mutex 0x28196940, sem 0x28196938) when 0x28195624\[0\] and \[1\] are set ... |
+| `0x2809cc8c` | midiClkSend_task | H | task 35, prio 66: MIDI clock out (sem 0x28196dbc, micros, sleep) |
 | `0x2809cd3c` | midiClkSend_init | M | appMidiClkSend.c: state 0x28196b28 (0x29c B), own DIN and USB out channels 0x28196d40/0x28196d7c, task 0x2809cc8d (prio 0x42); the tick generator body not read |
 | `0x280a7950` | ctrl_apply | H | (model, src, cc#, float bits in r3, soft-float) walks the source's list; kind0 lerps min..max (bool: <0.5 min) and sets the block param via HelixCore_2813abdc; kind1 ... |
 | `0x280a9110` | ctrl_learnFire | H | (model, src, cc#) when learn armed (+0x2558) assigns the armed target to the moved controller by kind (+0x2559), then calls callback +0x2550(+0x2554); src 11/17 refused |
 | `0x280c7604` | looper_command | H | For each looper block in list 0x281b8770 (mutex 0x281b8778): cmd 0-3 -> ops 0x280c6d3c/0x280c6c80/0x280c67a8/0x280c6b40, 4 -> 0x280c6dec, 5/6 and 7/8 set flags ... |
 | `0x280c7a98` | midiIO_deferredWork | H | Callback of signal 0x281b8854, runs in the app task: pending PC/preset-step load (flag 0x281b8851 -> 0x28104484(setlist 0x281b87c8, preset 0x281b87c4)), looper-block cmd ... |
 | `0x280c7cc8` | midiIO_onProgramChange | H | PC on base channel (omni honours 0x281b8910): setlist = pending CC32 bank or current (0x281043c0), checks the preset exists (0x281055c4), stores target and raises the ... |
-| `0x280c7d98` | midiIO_globalCC | H | Global CC map (cc,val): 1-3 EXP pedal -> class-6 event via 0x2808c140; 49-53/54-58 -> footswitch key codes 0x20-0x24/0x26-0x2a and 59 -> 0x2c queued in ring 0x281b8780 ... |
+| `0x280c7d98` | midiIO_globalCC_cc74 | H | case 0x4a (CC 74, any value): saves the live preset to the current slot from the MIDI receive context, without the snapshot capture |
 | `0x280c8720` | midiIO_onCC | H | CC filter on msg{+8 ch,+9 cc,+10 val}: CC 4..31, 33..48 and >81 go to the controller/learn layer 0x280a7950(appData, source 0x12 = MIDI CC, cc, val/127) (or 0x280a9110 ... |
 | `0x280c87b8` | midiIO_rxDin | H | DIN input callback (msg kind 1 = channel/realtime, 2 = sysex): MIDI Thru (setting 10) forwards to both outs; CC -> 0x280c8720 if channel = setting 9 (16 = omni); PC -> ... |
 | `0x280c89e8` | midiIO_rxUsb | H | USB input callback, the same body as 0x280c87b8 except PC accepted when setting 12 is 2 or 3 and clock events use port 0 |
@@ -165,8 +166,11 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280c8cf0` | midiIO_init | H | Called from app_init2 0x280933bc: creates mutex 0x281b8844, the deferred-work signal 0x281b8854 {0,0,0x280c7a99}, MIDI clock rx/tx init ... |
 | `0x280db1ec` | snapshot_select | H | select/recall snapshot (model, n<8) -> 0 or -0x2e; reselect toggles back if setting 103; invalid target gets a copy of current without core calls; else per position ... |
 | `0x280dd7c8` | tapTempo_onTap | H | tap: interval from micros, >1714286 us restarts; average of up to the last 8; BPM=60e6/avg clamped 40..240; setting 16 (Tempo Select<2) or 15 (Global) via 0x28150914(src ... |
+| `0x281043b4` | preset_getCurrentPair | H | copies the current {setlist, preset} (S+0x510/0x514) under dsp_model_lock |
 | `0x281043c0` | preset_currentSetlist | H | Current setlist index (0x28105608) |
-| `0x28104484` | preset_load | H | (setlist, preset): meters off, load via 0x28106e50, notifies 0x501/0x601/0x701 through 0x28105aa0; used by MIDI PC, editor, UI |
+| `0x28104484` | preset_load | H | (setlist, preset): meters off, event 0x0501, Spillover flips the live DSP, profiler, 0x28106e50, event 0x0601 or 0x0701 (0x0701 only when the Globals write of 0x1c/0x1d ... |
+| `0x28104618` | preset_saveToSlot | H | 0x281071ac then event 0x0301 |
+| `0x281055c4` | preset_isCurrent | H | (s, p) == current pair, under dsp_model_lock |
 | `0x2811007c` | midiManager_rxUsb | H | Same for USB into 0x282c4adc, also gated by 0x282c4ad8 (USB MIDI rx on) |
 | `0x28110104` | midiManager_rxDin | H | Copies the driver message into 0x282c4ac4 (kind 1 channel msg / 2 sysex ptr+len) and calls every registered DIN input channel's callback, only when 0x28110744 = 1 |
 | `0x28110248` | midiManager_addInput | H | Links an input channel into the per-port lists mgr+4 (DIN) / +0xc (USB) / +0x14 (Variax) by its port mask (+4: bit0 DIN, bit1 USB, bit2 Variax) |
@@ -180,5 +184,6 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x281111ac` | midiCh_sendCC | H | (chan, ch, cc, val) builds type-3 message and sends; 0x281111ec (chan, ch, prog) sends Program Change; 0x28111228 (chan, code) MMC (switch not read: M) |
 | `0x28180398` | g_commandCenter | H | Command Center model (getter 0x280928bc): +0 preset-event handler 0x280a257d, +4 tick listener (0x280a10e0 ext-amp pulse timers +0x20/+0x24), +0x38 MIDI out channel ... |
 | `0x28180750` | g_controllersModel | H | Controller-assignment model (getter 0x280928ac): +0 preset-event handler ptr (0x280a9aa9), +4 mutex, +0xc+8*src list head per source (20), +0xac+8*src 2nd list ... |
+| `0x2818a324` | g_presetBusy | H | set by preset event {1,5}, cleared by {1,6}; blocks edited marking and pending MIDI loads (app_28093018) |
 | `0x281b8780` | midiIO_keyRing | H | 32 x 2-byte {key code, CC value} ring filled by 0x280c7d98 (CCs 49-59, 71) and drained by 0x280c7a98; indices 0x281b87c0 (read), 0x281b87c1 (write) |
 | `0x281b8840` | midiIO_pending | H | Pending-action block: +0 looper cmd, +0x0c bank (CC32) with +0x0d valid flag, +0x0e CC81 value, +0x0f looper pending, +0x10 CC81 pending, +0x11 PC pending, +0x12 ... |

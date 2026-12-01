@@ -1138,13 +1138,24 @@ file 3 holds the setlist names; preset files 1024 / 1025 are empty.
 - **Presets**: no checksum; the name lives in the setlist file; unknown keys are never preserved. A preset with a model
   id the firmware doesn't know loads empty on stock firmware, and its file is left as it was
   ([research/preset_format.md](research/preset_format.md)).
-- **Issue #21 (the Floor stopped answering after an undo)**: a candidate explanation, read from the ARM side only
-  [hypothesis]. An edit-buffer write (`0x15`) holds the DSP model lock while it sends to the DSP; the DSP receive task
-  also runs the I/O level-meter callback (`0x2814bd60`), which takes the same lock [verified offline]. If a meter
-  update arrives mid-rebuild, the receive task waits for the lock; if the DSP then cannot send its replies and stops
-  reading, the rebuild's send waits forever while holding the lock. The ARM side has no time-outs on these waits.
-  "Both meters at 0" in HX Edit means its `0x17` requests were failing, not that the DSPs were idle. Not settled: the
-  DSP side of the cycle, and which command HX Edit's undo sends.
+- **Issue #21 (the Floor stopped answering after an undo)**: a candidate explanation, read in the code on both sides,
+  not seen on a unit. An edit-buffer write (`0x15`) holds the HelixCore lock while it sends to the DSPs. The ARM's DSP
+  receive task also runs the I/O level-meter callback (`0x2814bd60`), which takes the same lock, so a meter update
+  arriving mid-rebuild stops the receive task. The DSP's host loop is strictly sequential: it writes each reply before
+  reading the next message, and that write waits while its outgoing ring is full. The link runs with no time-outs or
+  heartbeat on either side. Once the ARM stops reading, the DSP stops reading too, and the rebuild's own send then waits
+  for good while holding the lock. It needs a large rebuild (about 17 KB sent after the DSP loop blocks, e.g. one that
+  reloads NAM or other big blocks), and live meters make it likelier. "Both meters at 0" in HX Edit means its `0x17`
+  requests were failing, not that the DSPs were idle. A meter callback that skips a reading instead of waiting for the
+  lock would break the cycle ([research/helixcore.md](research/helixcore.md), [research/dsp_core.md](research/dsp_core.md)).
+- **Preset loading** ([research/preset_load_save.md](research/preset_load_save.md)): the firmware keeps no undo (HX
+  Edit's undo resends state). Two stock behaviours to avoid triggering: a MIDI snapshot change pending during a Program
+  Change load, combined with a preset section that fails to load, leaves both DSP outputs muted until a restart; and
+  saving to another slot takes its locks in the opposite order to a load, so the two can deadlock.
+- **The kernel** ticks every 10 us; scheduling is pre-emptive by priority with no time slicing; locks have no
+  time-outs; 37 tasks run and 3 task slots are free ([research/kernel.md](research/kernel.md)).
+- **USB** (the M0 core): USB Audio 2.0 at 48 kHz, 8 channels each way, 24-bit; one MIDI port; the editor pipe; a HID
+  keyboard; the cores talk through two one-slot mailboxes with one channel free ([research/m0_usb.md](research/m0_usb.md)).
 
 **Corrections to earlier entries** (each also marked where it stands):
 - The editor command table entry (the "Bulk write" entry) is `{u8 id; +4 validator; +8 sync handler; +0xC async

@@ -143,7 +143,7 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280c622c` | looper_sendParam | H | Sets a looper block parameter through HelixCore_2813abdc: normal loopers use tables 0x280c78dc (param index) / 0x280c78ec (value) for 13 commands; models ... |
 | `0x280c6d3c` | looper_stop | M | Stop op: sends the looper params for the current state (+0x56), clears it, and echoes CC 61 value 0 through midiIO_send |
 | `0x280c7604` | looper_command | H | For each looper block in list 0x281b8770 (mutex 0x281b8778): cmd 0-3 -> ops 0x280c6d3c/0x280c6c80/0x280c67a8/0x280c6b40, 4 -> 0x280c6dec, 5/6 and 7/8 set flags ... |
-| `0x280d8594` | sfvCopyInsp_onKey | M | layer-9 inspector confirm: mode +0x1c 0 copy snapshot +0xc->+0xd then select dst, 1 swap +0xc/+0xd then select, 2 swap FS assignments 0x280bcb90; 3..6 other confirm ... |
+| `0x280d8594` | confirm_onKey | H | layer 9 keys: knob 1 cancel, knob 6 performs kind +0x1c (copy/swap snapshots, swap footswitches, clear favourites, spillover / path 2) |
 | `0x280d9570` | snapshot_copy | H | (model, dst, src, full) dst,src<8 -> copyRecord, notify 0x44115 {src,dst}; used by 'Copy Snapshot' (0x280d8594 case 0, full=1) and select |
 | `0x280d95d0` | snapshot_copyToClipboard | H | current record -> clipboard model+0x16dc (editor cmd 0x5a 'Z') |
 | `0x280d9624` | snapshot_pasteClipboard | H | clipboard -> current record (editor cmd 0x5a '\['; the caller then re-selects the current snapshot) |
@@ -175,12 +175,13 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280fba40` | preset_serializeRest | H | key 3 (0x280c145c), key 4 (0x280aa63c), key 2 (0x280a35c4), key 5 (map16 of 86 settings ids from u16 table 0x280fef58, id 16 from the core), key 6 {0x62 selected block ... |
 | `0x28114a1c` | core_ctx | H | ir_title CTX_FN (thunk 0x281474c0) |
 | `0x2813a0c8` | core_getSplitBypass | H | (preset, path, &out) -> split element bypass via core+0x10ac (true = active) |
-| `0x2813abdc` | helixCore_setParam | M | (preset, position, paramRef{model sel -2/-3, ...}, value{u8 type,val}): set one parameter of the element at a position; split/merge positions special-cased; block path ... |
+| `0x2813abdc` | helixCore_setParam | H | RE-CHECK: (h, pos, query{sel, paramIdx, ...}, packed5). sel -2 on pos dsp*20+10 / +19 = split / merge model params (setSplitParam / setMergeParam, notices 0x1506 / ... |
 | `0x2813aefc` | helixCore_getTempo | H | (core, out5) copies the effective tempo {u8 3, f32 BPM} under the core lock |
-| `0x2813bb54` | helixCore_notifySetting | M | after a global DSP setting changes: calls core listener core\[0x10b1\] with {kind 9, sub 0x19, id, tag+u32}; this is how a BPM change reaches snapshot_coreListener and ... |
+| `0x2813bb54` | helixCore_notifySetting | H | (core, u16 id, packed5): slot 9 (core+0x42c4) code 0x1909 {+8 id, +0xa value}; the stock slot-9 callback posts event type 2, all others type 1 |
 | `0x2813c784` | helixCore_tempoPtr | H | core+0x1268 u8 source (1=Global): returns core+0x1269 Global BPM else core+0x126e Preset BPM (each {u8 tag 3, f32}); written by 0x2813c5e0 for ids 14/15/16 |
-| `0x28148154` | helixCoreExt_tempoBracket | M | (repo name BRACKET) |
-| `0x281483d0` | core_setBlockEnabled | M | (preset, blockPos, enabled, notify): decodes the position, sets the block enable in the core DSP model under dsp_model_lock, then notifies (0x2813ba30). Gap: inner core ... |
+| `0x28148154` | core_sendTempoBracket | H | (handle, on): ready check, core lock, appDsp_sendTempoBracket (sub 0x10) to DSP 0 then 1. Existing name tap_tempo_pitch_bracket; callers snapshot recall, ctrl_apply ... |
+| `0x281483d0` | core_setBlockEnabled | H | (handle, position, enabled, flag): ready check, decode, remap input B / output B to split / join when the row is fed by a split (0x2813e578), core lock, 0x2813d720 = ... |
+| `0x2814849c` | core_setSplitEnabled | H | (handle, dsp < 2, enabled, flag): core lock, 0x2813d4d0 = appDsp_setBlockBypass(core split element core+0x10AC+dsp*0x54, !enabled), notice 0x1205 (0x2813b5a4); caller ... |
 | `0x28150914` | setting_setById | H | (ctx=*(0x282c69b0), id<0x17e, &{u8 tag, u32}, source) -> setting_set 0x2814f448; ids 15/16 need tag 3 (float) and go to both DSPs (sub 0x84) only while mode flag ... |
 | `0x281567e0` | veneer_mutex_lock | H | veneer to 0x10089149; paired with unlock around store critical sections |
 | `0x281569f8` | veneer_mutex_unlock | H | veneer to 0x10089169 |
@@ -189,5 +190,5 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x2818dbdc` | g_snapshotModel | H | snapshot model object, 0x1a48 B, returned by app_280928c4; +0 listener fn 0x280d9fa5, +4 mutex, +0xc 8 snapshot records of 0x2d4, +0x16ac u8\[40\] per-position 'bypass ... |
 | `0x2818dbe8` | snapshotRecord[8] | H | record n at 0x2818dbe8+n*0x2d4 (model+0xc): +0 u8\[40\] block on/off per position, +0x28 u8\[40\] backup, +0x50 64x7 param entries {ctlIdx(0x40 free), tag, u32 value, u8 ... |
 | `0x2818f2b2` | g_currentSnapshot | H | current snapshot index u8 0..7 (model+0x16d7); read by snapshot_getCurrent, MIDI CC69, FS up/down, editor cmd 0x17; written only by select/swap/parse |
-| `0x2818f624` | g_singlePathMode | M | when 1 the home view lays out and paints only the path in byte 0x28093ed0 (rows at y 162/234); what sets it not traced |
+| `0x2818f624` | g_presetSpillover | M | setting 128 mirror (Preset Spillover; UI string "Preset\nSpillover"): alternate DSPs on preset load |
 | `0x281b9f44` | g_tapState | H | tap state: 0x281b9f70 last tap us, 0x281b9f44 count, 0x281b9f48 u32\[8\] intervals, 0x281b9b42 armed, 0x281b9b43 ring full, 0x281b9b40 LED ring flashing |

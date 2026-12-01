@@ -31,13 +31,18 @@ flowchart LR
 - **Layers.** [verified offline] UI and USB editor -> HelixCore (core object, pointer at `0x284e5758`) -> appDsp
   (embedded at core+`0x505C`) -> the DSP interface wrappers `0x28116710..0x2811684c` -> the kernel's DSP manager. The
   HelixCore holds 32 blocks (core+`0x14`, `0x54` bytes each, index row x 8 + column, rows 1A, 1B, 2A, 2B); each
-  block names its appDsp element. Path 1 runs on DSP 0 and path 2 on DSP 1 (root graphs `HD2_AppDSP0` /
+  block names its appDsp element. HelixCore itself (the core object, its lock and the entries) is in
+  [helixcore.md](helixcore.md). Path 1 runs on DSP 0 and path 2 on DSP 1 (root graphs `HD2_AppDSP0` /
   `HD2_AppDSP1`, with the input elements `HD2_AppDSPFlow1Input` / `HD2_AppDSPFlow2Input`). appDsp's first words are
   [0] the flow data, [1] the element container, [3] the DSP interface [verified on a unit].
-- **HelixCore block record** (core+`0x14` + i x `0x54`). [verified on a unit] +`0x00` element index (-1 when
-  empty), +`0x04` 1 for a dual cab, +`0x08` / +`0x0C` model symbols A and B (-1 when single, `0x2f2` = none when
-  empty), +`0x10` the preset's model id, +`0x14` cab id (-1 none), +`0x40` 1 when used, +`0x44` block type (the
-  preset's body key 9), +`0x48` symbol A again.
+- **HelixCore block record** (core+`0x14` + i x `0x54`). [verified offline; the values match a unit read] +`0x00`
+  element index (-1 when empty), +`0x04` 1 for a two-model (dual) block, +`0x08` / +`0x0C` model symbols A and B
+  (B is -1 on a single-model block, `0x2f2` = none when empty), +`0x10` the preset's model id of model A, +`0x14`
+  the preset's model id of model B (-1 on a single-model block), +`0x18` browser category of model A (`0x12` =
+  looper), +`0x40` element kind (1 block, 0 empty; 2..5 split, join, input, output in the records of the same form),
+  +`0x44` block type (the preset's body key 9), +`0x48` / +`0x4C` symbols A and B again, +`0x50` the linked
+  favourite index (-1 none). The full record, the rest of the core object and how HelixCore applies presets, sets
+  models and posts change notices are in [helixcore.md](helixcore.md).
 - **Element table.** [verified on a unit] [appDsp+4] + `0x24` + i x 4, 76 entries: 0..5 are DSP 0's input, input,
   output, output, split, join; 6..11 the same for DSP 1; from 12 the blocks in path order. An element has its DSP
   index at +4 and its kind at +5 (1 block, 2 split, 3 join, 4 input, 5 output); a block's element is its fx record.
@@ -144,8 +149,9 @@ flowchart LR
   (`0x280f4d54`) replies key `0x53` = `[cost, 0]`: the first word is `0x2813a960(preset, 0)`, DSP 0's cost (7884,
   the same as flow+`0xA88`); the second is a literal 0, not DSP 1's cost.
 - **Cost cap on preset load.** [inferred, static path only] A preset load reaches the same check: `0x280f23e0` ->
-  ... -> `0x28140ac8` -> `0x28120fbc` -> `0x28125c80` -> `0x2811de44` -> `0x28135070`; a block edit goes
-  `0x28144f50` -> `0x28143c40` -> `0x28143b30` -> `0x28120fbc`. This differs from FINDINGS (2026-11-06), which said
+  ... -> `0x28140ac8` -> `0x28120fbc` -> `0x28125c80` -> `0x2811de44` -> `0x28135070`; each block record the
+  loader applies goes `0x28144f50` (the position-record applier, [helixcore.md](helixcore.md)) -> `0x28143c40` ->
+  `0x28143b30` -> `0x28120fbc`. This differs from FINDINGS (2026-11-06), which said
   a preset load runs no budget check.
 - **Auto input impedance.** [verified offline: emulated over the whole model table] `0x28135080` gives each model an
   index for the Auto input impedance, stored at record +`0x48`. 832 of the 863 models give 8 (the default); the
@@ -234,7 +240,10 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x28135070` | modelTab_costFits | H | <= 9000 |
 | `0x28135080` | modelTab_getAutoImpedance | H | (see the note) |
 | `0x2813a960` | helixCore_getDspCost | H | (preset, dsp, &err): dsp_model_lock, 2813ceb0 -> 281259d8, unlock |
-| `0x28144f50` | helixCoreInt_applyBlockEdit | M | block edit / snapshot funnel; IR name -> slot |
+| `0x28140ac8` | coreInt_setJoin | M | join twin of 0x28140800: core+0x1158 desc, core+0x1154 element, core+0x1204\[dsp\], core+0x1234 kind 5 (or 1), post row via flow +0xabc/+0xab8 \[read once, not every ... |
+| `0x28143b30` | coreInt_commitElementChange | H | (core, elemRef, desc, req, keep): appDsp_applyBlockChange(core+0x505c, req, keep), appDsp_updateAutoImpedance, stores the new element index in the core record selected ... |
+| `0x28143c40` | coreInt_setBlockModel | H | (core, elemRef, desc, force): the model set / swap for one block (desc+0x3c must be 1); skips when not forced and the element already holds the same model(s) and ... |
+| `0x28144f50` | coreInt_applyPositionRecord | H | (core, elemRef, rec 0x122): applies one preset-format position record: type 8 none; 0/1 input/output source/dest (0x28141758 / 0x281418e0) + params; 2/3 split/join ... |
 | `0x2814b604` | mlist_updateAvailability | H | writes item+0x28 and 0x284e6660 per block |
 | `0x2814f3b0` | appGlobal_setInputImpedance | H | 0 Auto (recompute), 1..8 -> ui_setOutput(0x39, 8-v); names Auto/10k/22k/32k/70k/90k/136k/230k/1M at 0x28099c.. |
 | `0x284e5758` | helixCore_ptr | H | holds the HelixCore core pointer; 0x284e03c0 on this image |

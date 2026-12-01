@@ -87,22 +87,29 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 
 | Address | Name | | What |
 |---|---|---|---|
-| `0x100011ec` | __aeabi_dadd | H | soft double add |
+| `0x100011ec` | __aeabi_dadd | H | GCC ieee754-df add/sub entry (0x100011e8 is the drsub stub); range 0x100011e8..0x10001bba is libgcc soft-double |
 | `0x100014a8` | __aeabi_f2d | H | float -> double |
 | `0x10001558` | __aeabi_dmul | H | (see the note) |
 | `0x10001a8c` | __aeabi_d2iz | H | double -> int, truncating |
 | `0x280dea64` | tunerInspView_show | H | Tuner settings page: pushes mode, reference, offsets on and six string offsets to HelixCore (0x2813b2d8, 0x2813b0ac, 0x2813b134, 0x2813b1bc x6, 0x2813b250) |
 | `0x280dfc70` | tunerView_showHide | H | Tuner overlay show/hide: on show paints the overlay, reads setting 100, registers listeners, sets I/O meter mode (0x281474e0/0x28147590), disables meters 0x2814e028 and ... |
-| `0x28104484` | preset_load | H | (setlist, preset): meters off, load via 0x28106e50, notifies 0x501/0x601/0x701 through 0x28105aa0; used by MIDI PC, editor, UI |
+| `0x28104484` | preset_load | H | (setlist, preset): meters off, event 0x0501, Spillover flips the live DSP, profiler, 0x28106e50, event 0x0601 or 0x0701 (0x0701 only when the Globals write of 0x1c/0x1d ... |
 | `0x28126180` | tuner_onValue | H | tuner subscription callback; uses its own mutex (param), not the model lock |
 | `0x281266ec` | tuner_init | H | Tuner object (0x218 B, at HelixCore core+0x42e0, global 0x282c69b4): finds DSP child 0xfe3, subscribes its output with cb 0x28126180, looks up params ... |
 | `0x2813afbc` | helixCore_tunerEnable | H | (preset, on, cb): core lock; 0x2813de54 stores cb at core+0x44f8 and sets the tuner-on param via 0x281263a8; then 0x2813bb9c |
 | `0x2813b0ac` | helixCore_tunerSetReference | M | -> 0x28126400 float param at +0x98 (called with the reference value from the tuner settings view) |
 | `0x2813b134` | helixCore_tunerSetOffsetsOn | H | -> 0x28126454 sets +0xc4/+0xc8 |
 | `0x2813b1bc` | helixCore_tunerSetStringOffset | H | (preset, string 0..5, cents) -> 0x28126474 |
+| `0x2813b250` | helixCore_tunerSetParam105a | M | (h, byte): 0x2813df24 sets tuner DSP param 0x105a (handle tuner+0x20, int) and posts 0x1c0b; caller tunerInspView_show item 11, 0x2807f058. Gap: which tuner setting ... |
+| `0x2813b2d8` | helixCore_tunerSetMode | M | (h, byte): 0x2813df4c sets tuner DSP param 0x105b (handle tuner+0x48) and posts 0x1e0b; tunerInspView_show item 1 (named mode by verify/gaps) |
+| `0x2813bb9c` | core_notifyTunerOn | H | (core, on): slot 10 code 0x1a0a {+0xc u8 on} |
 | `0x2813bbd8` | helixCore_postMeterChange | H | Builds a 0xa4-byte change record (type 0x280c, kind, output id, level, present flag = level > -1) and calls core listener core+0x42cc |
+| `0x28146fc4` | coreInt_getDspRoutingState | H | (core, dsp): returns flow\[dsp\]+1 (routing state 0..4, see 0x28143fe4); 8 callers incl. HelixCore move/delete APIs |
+| `0x281474e0` | core_setDspRootMute | H | (handle, dsp, on): ready checks, core lock, waits 10 ms, sets the DSP's root parameter mute (root slot flow+0xAC8, param id flow+0xACC) to {1, on!=0} via ... |
+| `0x28147590` | core_setDspRootMuteOutput | H | same as 0x281474e0 for the root's muteOutput parameter (flow+0xAD0) |
 | `0x2814bd60` | meter_onValue | H | I/O level meter callback, called inside the DSP receive task (1000cc74 -> 1000fcd4); takes dsp_model_lock whenever the level moved |
 | `0x2814c1a8` | meter_enableAt | H | (preset, position, on): input positions use records core+0x44fc+i*0xb0 (on flag +8, sub +0x4c), output positions core+0x47bc+i*0xb0 (on +8, stereo +9, subs +0x4c/+0x98) ... |
 | `0x2814ce3c` | meter_enablePath | H | (core, path, on): toggles the meters of the path's input/output positions (table 0x2814e854: {0,9,10,19},{20,29,30,39}) and of split/merge per topology 0x28146fc4 |
 | `0x2814da30` | meter_disableAll | H | Unsubscribes every I/O meter; wrapper 0x2814e028 takes the core lock; called by preset load 0x28104484 and the tuner |
+| `0x2814e028` | meters_allOff | H | dsp_model_lock + 0x2814da30: unsubscribes the input/output level meters of both DSPs |
 | `0x282c69b4` | tuner_obj | H | Pointer to the tuner object: +0x14 note (0x80 none), +0x18 deviation in 0.1 cent, +0x20/0x48/0x70/0x98 DSP param ids, +0xc8 offsets on, +0xf0 + 0x28*s string offset (s ... |

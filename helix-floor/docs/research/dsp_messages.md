@@ -298,6 +298,7 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x2809bf18` | irStore_write | H | emulated import: copy 1 first (seq 1), MD5 correct; wrong checksum -> raise -3, nothing written, returns 0 |
 | `0x2809c0d0` | ir_loadAll | H | boot: fills RAM table 0x2818f8c0 (128 x 0x70) |
 | `0x280dd7c8` | tapTempo_onTap | H | tap: interval from micros, >1714286 us restarts; average of up to the last 8; BPM=60e6/avg clamped 40..240; setting 16 (Tempo Select<2) or 15 (Global) via 0x28150914(src ... |
+| `0x28106fe8` | rawPresets_rebuildMissing | H | boot: for all 8 x 128 slots with a preset but no raw file, load it (0x28106e50) to build the raw file; roots muted, helixCoreExt_setSub12(1) |
 | `0x2810bca0` | msgStreamPort_setSendEnable | H | (port, on): on=0 clears +0x1C6 bit 1 (cork); on=1 sets it and schedules the tx job if data is queued |
 | `0x28116710` | appDspIf_getRootSlot | H | -> 1000e1ac |
 | `0x281167a4` | appDspIf_preloadClass | M | -> 1000d81c |
@@ -310,12 +311,14 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x28125be4` | appDsp_sendMute | H | sub 0x0F refcount per DSP (flow+0x1687A); sends under appDsp_lock; always returns 0 |
 | `0x28125ea8` | appDsp_sendSub12 | M | sub 0x12 {int (arg==0)}; DSP stores it at DM 0xc74a2 (gates event dispatch 0x183946 and a call in 0x177d2d) |
 | `0x28125fa4` | appDsp_bulkUpdate | H | begin's early returns after setHold(1) leave both ports corked, roots muted and sub 0x0F raised; the caller 280fdeb4 ignores begin's result and always runs end, which ... |
-| `0x2813c5e0` | helixCoreInt_setGlobalDspSetting | M | ids 0xe/0xf/0x10 -> sub 0x84 (tempo) to both DSPs |
-| `0x2813eff0` | helixCoreInt_sendCabIr | M | builds 0x400-sample cab IR, sends as tag-6 param |
+| `0x2813b398` | helixCore_preloadSweepLocked | H | (h, arg): dsp_model_lock around helixCoreExt_preloadSweep 0x281470a8; caller background model cache task 0x28093f08 |
+| `0x2813c5e0` | coreInt_setGlobalSetting | H | (core, settingId, value5): id 14 Tempo Select -> +0x1268 (u8); 15 Global BPM -> +0x1269; 16 Preset BPM -> +0x126e; after any of the three sends DSP sub 0x84 with the ... |
+| `0x2813eff0` | coreInt_buildCabIr | H | (core, desc, modelSel, addr, muteRoots): reads the 4 cab params, synthesizes a 0x400-sample IR (0x281552dc) into core+0x3298 {n=0x400, samples}, sends it as a tag-6 ... |
 | `0x281470a8` | helixCoreExt_preloadSweep | M | steps an index over three model tables and preloads each class into both DSPs; explains 849/848 cached classes on the unit; caller 0x2813b398 |
-| `0x28148154` | helixCoreExt_tempoBracket | M | (repo name BRACKET) |
-| `0x281481d0` | helixCoreExt_sendTapEvent | M | sends sub 0x11 to both DSPs; called on every tap from 280dd7c8 (both branches) |
-| `0x2814a620` | helixCoreExt_setSub12 | M | both DSPs; preset 'Rebuilding Preset' pass 28106fe8 sends 0 before and 1 after |
+| `0x28148154` | core_sendTempoBracket | H | (handle, on): ready check, core lock, appDsp_sendTempoBracket (sub 0x10) to DSP 0 then 1. Existing name tap_tempo_pitch_bracket; callers snapshot recall, ctrl_apply ... |
+| `0x281481d0` | core_sendTapEvent | H | (handle): ready check, core lock, appDsp_sendSub11 (sub 0x11) to DSP 0 then 1; only caller tapTempo_onTap 0x280dd7c8 (confirms verify/dspflow M -> H for the body) |
+| `0x2814a620` | core_sendSub12BothDsps | H | (handle, v): appDsp_sendSub12 to DSP 0 then 1; NO ready check and NO core lock; caller preset rebuild 0x28106fe8 (0 before, 1 after per verify/dspflow) |
+| `0x281566e0` | veneer_block | H | 0x281566e0..0x28156d1c: 174 four-byte veneers (ldr pc) from the app segment into seg0 drivers and the seg1 RTOS; ignore when reading call graphs |
 | `0x281567b0` | veneer_dspMgr_sendCmd | H |  |
 | `0x2818f8b8` | g_irMutex | H | IR table mutex |
 | `sw:00178adb` | msg21_subcmd | H | {sub} + value (0xF0 uses a 0x1000-word buffer): subs 0x0F..0x12 via DM 0xC7EEB (index sub-0x0F), 0x80..0x84 via DM 0xC7EEF, 0xF0 IR load, 0xF1 IR clear, others -3 |

@@ -202,7 +202,7 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x2808b668` | ui_postEvent | H | synchronous dispatch to listeners of event class; drops classes 1,2,6 while \[0x28177adc\] |
 | `0x2808b7e0` | ui_scanFootswitches | H | 13 switches, posts class 1 codes 0x20+k (1 press,2 rel,3 rel-before-hold,5 hold) |
 | `0x2808c0a4` | ui_setPanelButtonLed | H | (keyCode, on): non-footswitch button LEDs (codes 0-5, 8, 0x1f TAP) mapped to LED ids for 0x10006558; not used for the footswitch rings |
-| `0x2809ed38` | bypassAssign_onKey | M | bypass-assign inspector key handler: arms/cancels the pending 'press a footswitch' assignment, Knob 1 press etc.; unassigns via fsStompModel_280bd8a8 + 0x280bd48c. Gap ... |
+| `0x2809ed38` | bypassAssign_onKey | H | ACTION toggles mode 1; knob 1 clear / cancel; knob 2 -> clear-all confirm; knob 5 custom label; knob 6 learn or clear all |
 | `0x280a7950` | ctrl_apply | H | (model, src, cc#, float bits in r3, soft-float) walks the source's list; kind0 lerps min..max (bool: <0.5 min) and sets the block param via HelixCore_2813abdc; kind1 ... |
 | `0x280b41cc` | fsPerf_paintStompSwitch | M | (view, fs, hasNodes): writes the scribble strip (label = custom label or auto label, text via 0x2808a420) and LED ring (mode 1 + colour: node RGB, or slot colour if ... |
 | `0x280b6238` | fsPerf_refreshAll | M | repaints the footswitch strips/LEDs for the current mode (stomp 0x280b510c -> per switch 0x280b41cc; preset/snapshot layouts 0x280b3970/0x280b544c), then EXP, tap LED. ... |
@@ -210,7 +210,7 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280b7a04` | fsPerf_doSwitch | H | (view, fs): commits a pending assignment if armed, then dispatches on the switch function type (table 0x28185324): type-1 index jump at 0x280b7a70 'subs r3,#1; cmp ... |
 | `0x280b7a7c` | fsPerf_typeJumpTable | H | 20 Thumb targets for types 1..0x14: 1 tap/tuner, 2 stomp 0x280b7c5b, 3/4 bank up/down, 5/6 preset +/-, 7/8 snapshot +/-, 9/10 mode change, 0xb/0xc no-op (0x280b7a61) ... |
 | `0x280b7fd8` | fsPerf_onKey | H | 'perfV-sw' class-1 listener (ctx 0x281854a0): press (value 1) of code 0x20+k (k<12) sets pressed\[k\] (view+0x6b+k) and calls 0x280b7a04(view, k) once; release (value 2) ... |
-| `0x280b90d0` | fsPerf_overlayHandler | H | overlay handler (no Ghidra function): on show registers 'perfV-sw' listener (handler 0x280b7fd8, class 1) and repaints all strips via 0x280b6238; on hide unregisters and ... |
+| `0x280b90d0` | perfView_overlayHandler | H | overlay 0 (data 0x281854a0, 0x118 B): footswitch performance view; key listener "perfV-sw" |
 | `0x280bc9dc` | fsStomp_unassignNode | H | (model, fs, j): unlinks node j; if the switch list becomes empty, clears all 8 nodes and the momentary/label/colour flags; posts 0xc10d and core notice (twin 0x280bc85c ... |
 | `0x280bdd20` | fsStomp_autoLabel | H | (model, fs, out): auto label when no custom label: "MULTIPLE (n)" for n>=2 visible nodes, favourite name or node name for one node |
 | `0x280bde54` | fsStomp_setLabel | H | (model, fs, str): copies up to 0x11 bytes (16 chars + NUL) into slot +0xa under the model mutex; editor cmd handler 0x280f2f48 calls it then setLabelFlag(1) |
@@ -240,7 +240,7 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280f6ad0` | edval_footswitchOps | H | (see the note) |
 | `0x280f9260` | stompSerializer_switch | H | 0x21 reply builder: node {0x3b on, 0x44 type, 0x42 RGB int, 0x45 target}; target {0x6d} / {0x6d,0x62,0x1d,0x1a,0x1c,0x78{...}} / type 4 {0x6d,0x62,0x5e,0x78} |
 | `0x280fba40` | preset_serializeRest | H | key 3 (0x280c145c), key 4 (0x280aa63c), key 2 (0x280a35c4), key 5 (map16 of 86 settings ids from u16 table 0x280fef58, id 16 from the core), key 6 {0x62 selected block ... |
-| `0x281483d0` | core_setBlockEnabled | M | (preset, blockPos, enabled, notify): decodes the position, sets the block enable in the core DSP model under dsp_model_lock, then notifies (0x2813ba30). Gap: inner core ... |
+| `0x281483d0` | core_setBlockEnabled | H | (handle, position, enabled, flag): ready check, decode, remap input B / output B to split / join when the row is fed by a split (0x2813e578), core lock, 0x2813d720 = ... |
 | `0x28174a38` | g_stripRecords[13] | H | 13 scribble-strip records of 0x4a B (0..11 = FS1..FS12, 12 = EXP indicator): +2 u16 changed-field bits (2 title, 4/8 line 0/1, 0x10/0x20 slot 0/1, 0x40 blank, 0x80 ... |
 | `0x281751c0` | g_ledRingRecords[12] | H | 12 LED-ring records of 0xc B (FS1..FS12): +0 index (filled on send), +1 mode code (1 off, 2 lit, 6, 10), +4 u32 value (blink/level, e.g. 0x14d, 500), +8 R, +9 G, +0xa B ... |
 | `0x28185324` | g_fsFunctionTable | M | per-switch function table (app_280928cc): +4+2*fs u8 type, +5+2*fs u8 arg (preset/snapshot number for 0xd/0xe); setter 0x280b3050(table, fs, type) (only one switch may ... |

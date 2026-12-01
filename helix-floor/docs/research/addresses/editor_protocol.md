@@ -4,10 +4,13 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([edito
 
 | Address | Name | | What |
 |---|---|---|---|
+| `0x20000bac` | appUSB_init | H | serial string from system word 0, usbd_init with descriptors 0x20005214/0x20005234/0x20005258/0x20005388/0x20005228, vendor handler, state task, audio, MIDI, bulk, HID ... |
+| `0x200029a4` | m0usb_epWrite | H | (ep, buf, len) blocking write in max-packet pieces; semaphore wait has no timeout; fails if not connected |
 | `0x20002f98` | m0ipc_send | H | M0; {u16 chan,u16 type,u32 len}+data into the shared ring |
 | `0x200037e0` | usbBulk_outTask | H | M0; reads bulk OUT bytes, forwards to the M4 with ipc_send(3,0,len,buf) |
 | `0x20003844` | usbBulk_onIpcTx | H | M0; channel-3 callback: M4 data -> bulk IN 0x81 |
 | `0x2000388c` | usbBulk_init | H | M0; struct 0x200081a0: IPC chan 3, IN 0x81, OUT 0x01, 512-B packets |
+| `0x20003950` | usbEcom_onIpc | H | IPC channel 2 handler (M4 -> M0): len 1..8 read data into 0x200087c0; len 0 sets status/flags (replaces the M name usbEcom_ctrlRequest) |
 | `0x280a170c` | ccModel_setValue | H | (model, slot, type, idx, delta): value += delta clamped to the type's min/max; field kinds 0x0d/0x15 with 0/1 on slots 6..18 also set the switch momentary; per-snapshot ... |
 | `0x280a34c0` | ccModel_typeAllowed | H | slot 0-5: types 0,8,0x12-0x14 + table; 6-18 (footswitches 1-13): 0,1,2,4,5 + table; 19-23: 0,3,10 |
 | `0x280a80fc` | ctrl_findParam | H | (model, block, half, -, param, flag, &idx) -> entry ptr of a kind-0 assignment or 0; 0x280a8184 same for setting id, 0x280a81e8 / 0x280a8254 for bypass (non-MIDI / MIDI) |
