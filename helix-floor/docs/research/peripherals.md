@@ -89,6 +89,10 @@ sequenceDiagram
     `0x280825c4` (SysEx payload, 64 bytes). Channel messages go to the unit whose address equals the channel and
     to its channel-message handler; Line 6 SysEx goes to the unit matched by address, product and subtype and to its
     SysEx handler; either way the app then gets event 1. It also handles the identity reply and discovery (below).
+  - Each ring slot is `0x50` bytes: a 16-byte header (`+0` kind, `+8` u16 length) and 64 bytes of message. The task
+    copies only `length` bytes into `0x280825c4`, and neither buffer is cleared, so the bytes past the current
+    message are the tail of an older, longer one [verified on a unit]. Reads of the receive buffer must use the
+    length.
 - **Liveness and the 96 kHz override.** [verified offline] The watchdog `0x10006ac0` runs every 100 ms and compares
   now with `0x10084340`. Flag `0x10084348` (0 at boot, 1 = silent): when 0 and more than 650 ms have passed it sets
   1 and calls `0x10007378` with 0; when 1 and bytes have come within 650 ms it sets 0 and calls it with 1.
@@ -102,7 +106,8 @@ sequenceDiagram
   `F0 00 01 0C 7F 7F 20 <sub> ...`, handled in `0x100073a4`: sub 1 and sub 2 are answered with
   `F0 00 01 0C 7F 7F 20 02 01 <n> F7` (template `0x100890f0`; n = own position for sub 1, echoed for sub 2); sub 3
   is unit n announcing its product and subtype (fills record n-1 and restarts the 2 s timer); sub 4 cuts the list to
-  n. When the timer `0x28082654` fires (`0x100072bc`) the app gets event 0. Each unit record built then sends a
+  n. Other subs are ignored. A linked Powercab sends sub 5 (`F0 00 01 0C 7F 7F 20 05 01 23 01 00 F7`) all the time
+  [verified on a unit: every ring slot held it at idle; the Floor does nothing with it]. When the timer `0x28082654` fires (`0x100072bc`) the app gets event 0. Each unit record built then sends a
   Universal Identity Request (`0x10007800`: `F0 7E <addr> 06 01 F7`); the reply (`F0 7E <addr> 06 02 00 01 0C
   <product> 00 <subtype> 00` plus four version bytes) is stored as a big-endian u32 at device record `+0xc`.
 - **Send path.** [verified offline] Line 6 SysEx (`F0 00 01 0C ...`) is packed into big-endian words at
@@ -188,12 +193,24 @@ sequenceDiagram
   get left, both and right, four left, left, right, right [verified on a unit: with two 112 Plus the last message
   after hot-plug was role 2, `00 03`, to address 2]. How the cab treats the role is not in the Floor's
   firmware (open question).
-- **Volume.** [verified offline, emulated] There is no master-volume parameter in the link protocol: the only
-  loudness the Floor controls on a Powercab is Level (idx `0e` / `0f`), filled from Flat Level, Level or IR Level by
-  the active Mode. A remote-volume feature writes that setting (with a source other than `0x10`). The cab does
-  report its own rear Volume knob over the link [verified on a unit: two bytes in the received-SysEx buffer at
-  `0x280825d1` / `0x280825d2` moved with the knob only: 00 00 fully down, 7d 7f fully up, the same value back at the
-  same position]; which message carries it and what the Floor does with it are open.
+- **Master volume (the cab's Volume knob).** [verified on a unit, two 112 Plus] A Powercab parameter the Floor
+  firmware never uses: **class `01`, idx `09`**, a float from 0.0 to 1.0 in the same 4 + 7 + 7 + 7 + 7 coding as
+  Level.
+  - The cab reports its knob with command `0x72` on every knob move: `F0 00 01 0C 23 01 72 <addr> 01 09 v0..v4 F7`,
+    value = knob position / 255 (0.0 fully down, 254/255 fully up). Example: about a third = 88/255 =
+    `03 75 42 61 31`. The Floor drops it: the Powercab handler accepts class `02` only.
+  - The cab accepts a write with command `0x73`: `F0 00 01 0C 23 01 73 <addr> 01 09 v0..v4 F7` sets the master
+    volume at once, also with the knob fully down; each cab takes its own address. A write is not answered with a
+    `0x72` report.
+  - The knob does not move, so after a write the knob's position and the volume differ until the knob is turned.
+  - Level (class `02` idx `0e` / `0f`, -60..+6 dB, filled from Flat Level, Level or IR Level by the active Mode) is
+    the only loudness the stock Floor sends.
+- **MIDI channel messages on the link.** [verified on a unit] The Powercab ignores them: CC 29 (the manual's LED
+  colour CC) on MIDI channels 1, 2 and 3, and CC 7 on channel 1, sent through the same link sender, changed nothing
+  (cab MIDI settings at their defaults), while a Line 6 Color message sent the same way did. Remote control of a
+  Powercab over the link is Line 6 SysEx only.
+- **Reading the link while it runs.** [verified on a unit] Back-to-back screen-frame reads over USB (the SDRAM reader)
+  stop the cab's reports from arriving for as long as they run; single reads with pauses in between see them.
 - **When messages go out.** [verified offline, emulated]
   - At hot-plug (event 0): identity request, role, then, unless Remote is Off, a full push driven by the Mode
     setting (`0xfc` Per Preset, `0x120` Global). Flat: idx 00, 01, 01, 0a, 0c, 0e, 10 (6 or 7 messages, Level is
@@ -423,8 +440,9 @@ ADSP-2146x register map]
 - **L6 Link:** wrap the app callback slot `0x28082680` to see every report from a unit; push a setting with
   `0x280c44fc` / `0x280c5480`; send any Line 6 SysEx on the link with `0x1000777c`; list units from `0x28082540`
   (chain position at `+0x10`, unit firmware version at `+0xc`); the current received message is at `0x28082604`
-  (payload `0x280825c4`). For remote volume on a Powercab, write Flat Level / Level / IR Level for the active Mode
-  with a source other than `0x10`. The link carries about 12,000 bytes a second at most (24 bytes per AES3 block).
+  (payload `0x280825c4`). For a Powercab's master volume send class `01` idx `09` with `0x1000777c` (Master volume,
+  above); its knob reports pass the unit's SysEx handler slot (device record `+0`), which the stock handler drops.
+  For Level, write Flat Level / Level / IR Level for the active Mode with a source other than `0x10`. The link carries about 12,000 bytes a second at most (24 bytes per AES3 block).
 - **Variax:** send to the guitar with `0x281111ac(0x28196e0c, ch, cc, value)`, `0x281111ec` (PC) or `0x28110ef0`
   (SysEx); wrap the receive pointers in `0x28196dd4` (`+0x28` guitar, `+0x1c` USB) to watch or filter.
 - **Global EQ:** `0x281506d4` turns it on or off from any source (a footswitch, a MIDI CC); the setter is the path
@@ -438,9 +456,8 @@ ADSP-2146x register map]
 2. How a Powercab applies its role (host). The Floor's side is above and seen on a unit (role 2 to the second of
    two 112 Plus); whether that cab then plays only the right channel is a listening test, or needs the Powercab
    firmware.
-3. The rear Volume report: which message the cab sends, how its two bytes encode the knob (they are not linear in
-   the knob's angle), and whether the Floor acts on it. A read of the link task's receive path `0x100073a4` and the
-   Powercab SysEx handler `0x100080bc` settles the Floor's side.
+3. Whether turning a Powercab's knob after a remote master-volume write takes control back at once (expected:
+   every knob move sends a report, so the cab follows the knob). A listening test.
 
 ## Addresses
 

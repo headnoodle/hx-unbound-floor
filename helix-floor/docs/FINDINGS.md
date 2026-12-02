@@ -1161,8 +1161,9 @@ file 3 holds the setlist names; preset files 1024 / 1025 are empty.
   LED ring mode 1 is dark whatever colour the record holds, and the stock "dim" look is a lit ring with a low colour;
   key codes `0x14..0x1f` are the FS1..FS12 touch pads and 18 the preset knob press; the tuner's note and 0.1-cent
   formats; a fault stops the main program silently (no watchdog), and the firmware keeps an always-on 8 KB log ring in
-  RAM; every parameter the Floor sends to a Powercab Plus over L6 Link, with no master-volume parameter (Level,
-  -60..+6 dB, is the remote control) ([research/peripherals.md](research/peripherals.md)); and the HID keyboard is
+  RAM; every parameter the Floor sends to a Powercab Plus over L6 Link, and the cab's master volume (its Volume
+  knob), a Line 6 SysEx parameter (class 01 idx 09) the cab reports and accepts but the stock Floor never uses
+  ([research/peripherals.md](research/peripherals.md)); and the HID keyboard is
   fed only by the Command Center's Hotkey ([research/m0_usb.md](research/m0_usb.md)).
 - **USB** (the M0 core): USB Audio 2.0 at 48 kHz, 8 channels each way, 24-bit; one MIDI port; the editor pipe; a HID
   keyboard; the cores talk through two one-slot mailboxes with one channel free ([research/m0_usb.md](research/m0_usb.md)).
