@@ -172,7 +172,9 @@ flowchart TD
   first-fit free list in 8-byte units that grows from the untouched tail of the arena; a node costs the payload +
   0x10 + 8 bytes, rounded up to 8. When no free block fits and the tail is used up, the allocator returns no node
   at once (no wait, no retry, no log), and the event is dropped silently: the post still returns 0. Freed nodes
-  are merged with their neighbours.
+  are merged with their neighbours. [verified on a unit: on an idle unit the arena heap `0x281d56fc` held size
+  `0x3400` at +0x14, buffer `0x281d5728` at +0x18 and a carved mark of `0x18e0` at +0x1c, so at most 48% had ever
+  been used]
   The bus task 30 runs the app's case `0x2809160a`: it clears the busy byte, fixes the selection in Spillover, sends
   the load-done MIDI messages and clears the edited flag; the snapshot listener resumes; the Command Center model
   fires the instants. This runs in task 30, after the loading task has posted the event.

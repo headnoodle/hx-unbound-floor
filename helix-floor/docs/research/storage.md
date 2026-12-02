@@ -288,8 +288,6 @@ flowchart TD
   setlist in turn on the unit and read `0x281e9128`, 0x1200 bytes (128 entries of 0x24 bytes); the u32 at +0 of
   each entry is that slot's file index. A value 0x400 or 0x401 shows a slot using file 1024 or 1025; none in all 8
   setlists means they are unused spares.
-- Confirm that footswitch scan index k (key `0x20 + k`) is FS k+1 (memory.md): with the unit running normally,
-  hold one footswitch and read the word `0x28175ad4` (4 bytes); the bit that is set is that switch's index.
 - Where FOCUS11's write ended: the arithmetic puts the end inside slot 118 (1-based), but the loss reached slot
   119. The exact end sector of that install's Entry 9 write (a record of the install, not in the firmware) would
   settle it.

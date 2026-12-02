@@ -68,14 +68,16 @@ flowchart LR
   - mode 2: below turns it on at once; above queues "bypass".
   - The Bypass Assign page names the modes by indexing `0x2809f70c` with the byte: 0 Toggle, 1 Heel Down, 2 Toe
     Down ([screens.md](screens.md)). So Heel Down bypasses the block after the wait once the value falls below the
-    threshold, the usual auto-engage wah, and Toe Down does the same above it [inferred: that a low value is the
-    heel].
+    threshold, the usual auto-engage wah, and Toe Down does the same above it. A low value is the heel
+    [verified on a unit: with Heel Down the block came on with the toe down and went off after the wait when the
+    pedal was rocked back].
   - A queued entry is linked into its source's queue at +0xac; crossing back before it fires just removes it.
     `app_onTick 0x2808fe58` walks the 20 queues on every class-3 tick, adds 20 to +0x34, and when +0x34 reaches
     +0x32 applies the change (mode 0 toggle, modes 1 and 2 bypass) and removes the entry.
   - **The wait runs at half speed.** The scan task `0x2808b8c0` posts one class-3 tick per pass and then sleeps
     10,000 us, so a tick is about 10 ms (10 ms plus the pass's run time) and +0x34 grows by about 2 per ms. A wait of
-    N (shown as N ms) fires after about N/2 ms. [verified offline]
+    N (shown as N ms) fires after about N/2 ms. [verified offline; verified on a unit: a Wait of 1000 ms, the knob's
+    maximum, fired after about 500 ms]
 - **Creating assignments.** [verified offline] `0x280a8d68(model, src, cc, block, sel, param, flag, half)` adds or
   replaces a kind-0 entry, seeds min/max from the parameter's limits (`0x2814a834`), and tells HX Edit and the
   snapshot model; with all 64 entries used it fails with a "too many assignments" message. A footswitch source also
@@ -134,6 +136,8 @@ flowchart LR
   re-applies the physical position with 2 (Presets, above).
 - **Jacks.** [verified offline] On EXP 2/3 a raw value of 1000 or more means unplugged (calibration reset, connected
   cleared); 30 ticks below 1000 (counters `0x28175a10`) mean plugged. `0x2808bdb0(p)` reads the connected flag.
+  [verified on a unit: a plug in the EXP 2 jack set counter byte 1 to 30, pedal 1's connected byte and a learned
+  minimum; moved to EXP 3 it did the same for pedal 2, and pedal 1 went back to 950 / 200 with its counter at 0.]
 - **Toe switch.** [verified offline] The treadle posts as pedal 1 (EXP 2) when the toe state (perform view
   `0x281854a0` +0x41, getter `0x280b4078`) is 2, else as pedal 0. Plugging EXP 2 sets the state to 0; unplugging
   restores +0x42. `0x280b4e44(view, state)` takes 0, 1 or 2 (3 = refresh only): it stores +0x41 (+0x42 keeps the

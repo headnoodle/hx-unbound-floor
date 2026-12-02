@@ -285,9 +285,13 @@ message queues or kernel timers; queues are library code (a ring, a mutex and a 
   after a full ring it sends a short marker line and empties it. The error reporter `0x28109a84(code, file, line)`
   turns an error code into text and logs it; the assert helper `0x28109ce8` logs too. An editor service returns the
   last formatted line ([editor_protocol.md](editor_protocol.md)).
-- **Reading the log without a cable.** [verified offline] The ring holds the most recent 8 KB of log text in RAM, so
-  a read-only memory read of `0x281fdd9c..0x281ffd9c` (with the header at `0x281ffda0`, 0x20 bytes, for the
-  positions) shows recent "NN|text" lines, errors and asserts included.
+- **Reading the log without a cable.** [verified offline; verified on a unit: 73 lines read back] The ring keeps the
+  most recent 8 KB of log text in RAM even after task 1 has sent it, so a read-only memory read of
+  `0x281fdd9c..0x281ffd9c` shows recent "NN|text" lines, errors and asserts included. The header `0x281ffda0` (0x20
+  bytes) holds the storage address, the size `0x2000`, two positions modulo the size and four byte counts since
+  boot [verified on a unit: all equal on a drained ring that had not wrapped]. On an idle unit most lines are one
+  three-line end-of-file error per editor message stream each time an editor session closes [verified on a unit:
+  three closed sessions added six].
 - **Logging rule.** [verified offline] The formatting happens in the shared buffer outside the critical section, so
   two tasks that log at the same moment can mix their lines. Log from tasks, not interrupts, and keep lines short.
 

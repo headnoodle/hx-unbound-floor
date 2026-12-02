@@ -219,9 +219,7 @@ flowchart LR
 
 ## Open questions
 
-- Which end of the pedal "Heel Down" (Behavior 1) means: ctrl_apply `0x280a7950` turns the block on at once below
-  the threshold for mode 2 and above it for mode 1, so a low pedal value being the heel is [inferred]. Settle on a
-  unit: assign EXP 1 to a block's bypass with Heel Down and watch which end bypasses it.
+None at present.
 
 ## Addresses
 

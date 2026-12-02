@@ -257,7 +257,8 @@ The change callback rebuilds on changes of the selected block (5 / `0xa`, 5 / `0
   for the looper). Knob 5's icon (`0x146`) opens the custom label (save view + layer 3); knob 6 (`0x136` / `0x137`)
   starts learn (below). Input, Output, Merge and empty blocks are greyed.
   - **Wait**: the app adds 20 to the entry's counter per 10 ms tick, so a wait of N takes effect after about N / 2
-    ms, not N ms ([controllers.md](controllers.md)).
+    ms, not N ms ([controllers.md](controllers.md)). The knob's maximum is 1000 ms [verified on a unit: 1000 fired
+    after about 500 ms].
   - **MIDI In CC**: the assigned CC bypasses the block for values 0..63 and turns it on for 64..127
     ([controllers.md](controllers.md)).
 - **Learn** (knob 6, key `0x11` in `0x2809ed38`) [verified offline]. In mode 0, when not learning and a real block

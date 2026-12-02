@@ -130,8 +130,8 @@ flowchart TD
 
 - **The press chain.** [verified offline] The GPIO scan `0x2808b7e0` posts class-1 events (class 1 = keys and
   switches, [ui.md](ui.md)) with code `0x20+k` for scan index k (codes 0x20..0x2C) and keeps the switch bits in the
-  word `0x28175ad4`. The notes number scan index k as FS(k+1) [inferred: which physical switch each index is was not
-  read on a unit; keys 0x25 + 0x2b request update mode at power-on, which fits the documented FS6 + FS12].
+  word `0x28175ad4`. Scan index k is FS(k+1) [verified on a unit: each of FS1..FS12 held alone during a read set
+  exactly bit 0..11 of `0x28175ad4`, in order].
   - The overlay handler `0x280b90d0` registers the listener `perfV-sw` (`0x280b7fd8`) when the footswitch overlay is
     shown, repaints every switch, and on hide unregisters it and turns all rings off.
   - The listener marks `pressed[fs]` (view +0x6b) and calls `0x280b7a04(view, fs)` on a press and again on a
@@ -189,7 +189,10 @@ flowchart TD
   times half a beat from the period in ms at `0x281b9b3c` and toggles ring 11 between lit (`0x2808a1d8(11, 1)`, code
   2) and off (`0x2808a1d8(11, 0)`, code 1), setting the colour with `0x2808a17c`. It keeps the ring off while overlay
   1 or 2 is shown. So the TAP ring flashes at the tempo, driven from the main CPU; the panel's own blink (code 6) is
-  only the start state that the task overwrites.
+  only the start state that the task overwrites. [verified on a unit: six reads of ring 11's record about 2.9 s apart
+  alternated code 2 / code 1, word +4 = 60000 / BPM (1178 at 51 BPM); with no reads running the ring blinked evenly
+  at that tempo.] A screen-mirror memory read in progress makes the blink irregular, so judge LED timing only with
+  no reads running [verified on a unit].
 - **Stomp painter.** [verified offline] `0x280b510c` paints +0xb0 stomp switches, starting at FS1 (at FS7 in preset
   layouts 1 and 5): a switch whose first node is a block bypass through `0x280b509c` (only while the overlay is
   shown, +0x3c), node types 2..4 through `0x280b41cc(view, fs, 1)`, an empty switch through `(view, fs, 0)`; then
@@ -301,7 +304,7 @@ check. This section only records what the code does.
   with `0x2808c034(key)` (key `0x20 + k` = scan index k) and builds the word `0x282c574c`. Its low bits choose a boot
   mode (getter `0x28114c64`: bit 0x2 mode 1, 0x4 mode 2, 0x8 mode 3, 0x10 mode 4, 0x40 mode 6, 0x8000 mode 7,
   otherwise 0 = the normal app); its high bits are reset requests, described bit by bit in [storage.md](storage.md)
-  (Boot resets). Switch names below use the FS(k+1) numbering, which is [inferred] (open question).
+  (Boot resets). Switch names below use the FS(k+1) numbering (verified on a unit, The press chain above).
 - **Boot modes** [verified offline for the bits; what modes 1 and 6 do was not read]:
   - FS1 (key 0x20): bits 0x3, mode 1 (`0x2807fec4`).
   - FS2 (0x21): 0x40, mode 6 (`0x2810ef38`).
@@ -365,10 +368,6 @@ All calls take `model = 0x281855bc` and `fs` 0..12 unless noted. [verified offli
   anything else gives the factor directly (period / 333).
 - **Which block field is the colour-family id** that `0x280be2b0` passes to `0x2808ad58`. Offline: follow that
   argument back to the block record or model field it is read from, and list the value per block type.
-- **Which physical switch is each scan index.** Confirm on a unit that scan index k is FS(k+1). Unit check,
-  read-only: hold one footswitch (with the unit running normally) and read 4 bytes at `0x28175ad4`; bit k set means
-  that switch is scan index k (key code 0x20+k). Repeat for a few switches; FS1..FS12 should give bits 0..11 in
-  order.
 
 ## Addresses
 

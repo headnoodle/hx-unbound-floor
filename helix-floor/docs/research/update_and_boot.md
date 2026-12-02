@@ -201,11 +201,12 @@ They can reset or overwrite data on the unit. Do not use them, and do not use th
 
 ## Open questions
 
-1. **The bootloader's own checks and order** (host: needs the bootloader image). A read-only eMMC read shows only the
-   state it starts from: the 16-byte headers at sectors `0x0` and `0x4003` (both should show magic `0x56112603` and
-   version `0x03800000`; Entry 1 the stock CRC `0xc2103472` and length `0x171cc0`, Entry 0 the build's own) and the
-   `0x34`-byte image headers at sectors `0x1` and `0x4004` (magic `0x230b0c5e`, type 2, each copy's size and CRC).
-   Both valid with Entry 1 stock confirms the starting point of the inferred rule, not the rule.
+1. **The bootloader's own checks and order** (host: needs the bootloader image). The state it starts from is read
+   [verified on a unit: read-only eMMC reads of sectors `0x0`, `0x1`, `0x4003`, `0x4004`]: both 16-byte headers carry
+   magic `0x56112603` and version `0x03800000`, Entry 1 the stock CRC `0xc2103472` and length `0x171cc0`, Entry 0 the
+   installed build's own CRC and length; both `0x34`-byte image headers carry magic `0x230b0c5e`, type 2, their copy's
+   size and CRC, the entry point `0x100000e5` and the argument block `0x1008025c` (size `0x20`). That is the starting
+   point of the inferred rule, not the rule.
 2. **The order in which the Line 6 Updater writes the entries** (host side; a USB capture of an install would show
    it).
 3. **What the information reply's three flags and the select reply's key 4 mean** (host: no host program on hand

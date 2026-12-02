@@ -130,8 +130,9 @@ sequenceDiagram
     plus the main program's use].
   - Code 3 is P2.8, an active-low button scanned like the others, between Save (code 0, P2.7) and Home (code 2,
     P2.9). The main program uses it as the browser's jump to Amp, and `0x2808c0a4` lights main LED id 2 for it
-    (GPIO4 pin 15, through `0x10006558`). Which physical control is on P2.8 on the Floor, if any, is an open
-    question.
+    (GPIO4 pin 15, through `0x10006558`). On the Floor P2.8 is the button with the amp / cab picture next to
+    HOME [verified on a unit: it moves the selection through the amp-family blocks, the main program's code 3,
+    ui.md].
   - Codes 0x14..0x1f: the 12 channels of a capacitive-touch controller (I2C0 at 400 kHz, device address 0x1c,
     detect threshold 20 written to registers 0x10..0x1b at init, `panel:0x00002718`). The part is [inferred] to be
     an AT42QT2120: no ID is read (init reads registers 0..4 only to clear the change line), but the address, the
@@ -286,14 +287,14 @@ All on the main-program side; the panel image itself is not a sensible place for
 ## Open questions
 
 Before any unit check, read `0x10080530` (4 bytes): `0x03150161` is the panel image this note describes; any other
-value is a different panel image and the panel-side facts need re-checking.
+value is a different panel image and the panel-side facts need re-checking. [verified on a unit: the unit these
+notes were checked on reads `0x03150161`]
 
-- **Code 3 on the Floor.** Read the main's UART0 receive state `0x100805a0` (0x18 bytes: +0 buffer, +4 size, +0x10
-  write index, +0x14 read index), then the ring `0x10080330` (0x200 bytes), right after pressing one panel button.
-  Each panel message is 16 bytes: the header {8, 1}, then {class, code, 0, 0, s32 value}; the newest ends just
-  before the write index (wrapping at 0x200). A class-1 code 3 after pressing a button means that button is P2.8;
-  no button giving code 3 means P2.8 is not fitted on the Floor. The same read after lightly touching each
-  footswitch cap without pressing should show codes 0x14..0x1f for FS1..FS12, and pressing the preset knob code 18.
+- **Touch codes on the Floor.** Read the main's UART0 receive state `0x100805a0` (0x18 bytes: +0 buffer, +4 size,
+  +0x10 write index, +0x14 read index), then the ring `0x10080330` (0x200 bytes), right after lightly touching one
+  footswitch cap without pressing. Each panel message is 16 bytes: the header {8, 1}, then {class, code, 0, 0, s32
+  value}; the newest ends just before the write index (wrapping at 0x200). FS1..FS12 should give codes 0x14..0x1f,
+  and pressing the preset knob code 18.
 - **LED brightness curve.** How bright each PWM value looks (one pulse of 0..3.97 us per 2.16 ms phase). A scope on
   a PWM1 output, or a camera on rings whose colour is read from `0x281751c0 + 0xc*ring` (bytes +8..+0xa), settles it.
 - **Blink pass time.** The 0.9 ms per pass is an estimate from the code. Film a ring in mode 6 with word 333 (record

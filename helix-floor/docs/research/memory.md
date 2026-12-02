@@ -41,8 +41,9 @@ RAM is in [m0_usb.md](m0_usb.md).
   FINDINGS). `0x29a10000..0x29a20000` was used for module tests on 2026-12-01 without trouble [verified on a unit].
 - **The boot state word `0x282c574c`** [verified offline]: built in the boot `0x2811525c` at `0x28115688`. A key is
   read with `0x2808c034(key)`, which tests bit `key` of the bitmap `0x28175ad0`; the footswitch scan `0x2808b7e0`
-  writes the word `0x28175ad4`, so key `0x20 + k` is footswitch scan index k. [inferred] Index k is FS k+1: Line 6
-  documents FS 6 + FS 12 as the update-mode combination, which is keys `0x25` + `0x2b` below (open question below).
+  writes the word `0x28175ad4`, so key `0x20 + k` is footswitch scan index k, and index k is FS k+1 [verified on a
+  unit: each switch held alone during a read of `0x28175ad4`]. FS 6 + FS 12, the documented update-mode
+  combination, is keys `0x25` + `0x2b` below.
   The boot clears the word, then, in this order:
   - **Single keys select a factory program** (next point): `0x20` sets 3, `0x21` sets `0x40`, `0x23` sets `0x11`,
     and `0x26` without `0x27` (or with all of `0x27..0x2b`) sets 5.
@@ -103,6 +104,4 @@ RAM is in [m0_usb.md](m0_usb.md).
 
 ## Open questions
 
-- Confirm that scan index k is FS k+1: with the unit running normally (not at power-on), hold one footswitch and
-  read the word `0x28175ad4` (4 bytes); the bit k that is set is that switch's scan index (key `0x20 + k`). Repeat
-  for each switch.
+None at present.

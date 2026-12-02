@@ -44,7 +44,10 @@ flowchart LR
   `0x28126a20(tuner, &note, &dev)` (under the tuner's mutex), calls the callback stored by `0x2813afbc` at
   core+0x44f8, and posts notice 0x1b0a {+8 note, +0xc deviation} to listener slot 10.
 - **Seen on a unit.** [verified on a unit, 2026-12-01, read-only memory reads of the tuner object] With the tuner
-  closed the object (pointer `0x282c69b4` = core + 0x42e0) held note 0x80 and deviation 0, as above.
+  closed the object (pointer `0x282c69b4` = core + 0x42e0) held note 0x80 and deviation 0, as above. [verified on
+  a unit, 2026-12-02] With the tuner open and a string ringing: open A read note 0x2d (45) and deviation -38 (the
+  screen showed A slightly flat); low E read 0x28 (40) and -122, then +24 after retuning. So the note is the MIDI
+  note number and the deviation is in tenths of a cent, sharp positive.
 - **Per-string offsets.** [verified offline, emulated] When +0xc8 is set, six offsets (whole cents, at +0xf0 +
   0x28*s) are subtracted, the string chosen by note band: [38, 43) string 6, then 43, 48, 53, 57, up to [62, 67)
   string 1; outside 38..67 no offset. Setters: `0x2813b134` offsets on (+0xc4/+0xc8), `0x2813b1bc(preset, s, cents)`

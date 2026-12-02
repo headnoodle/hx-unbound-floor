@@ -95,7 +95,9 @@ sequenceDiagram
   `0x10007378(1)` sets the unit count to 0 and turns the digital I/O override `0x10009850` on; `(0)` cuts the unit
   list to the count in byte `0x28082550` (`0x100072e8`, which also restarts the 2 s topology timer `0x28082654`) and
   turns the override off. So the override is on exactly while link bytes keep arriving within 650 ms; any byte
-  counts, so a linked unit must send something at least that often [inferred: that units send unprompted traffic].
+  counts, so a linked unit must send something at least that often. Linked Powercabs do [verified on a unit: the
+  override byte `0x28082a7c` read 0 with no cab and 1 with two 112 Plus linked; `0x28082684` kept the Sample Rate
+  setting code in both].
 - **Discovery and identity.** [verified offline] Discovery messages are Line 6 SysEx of the form
   `F0 00 01 0C 7F 7F 20 <sub> ...`, handled in `0x100073a4`: sub 1 and sub 2 are answered with
   `F0 00 01 0C 7F 7F 20 02 01 <n> F7` (template `0x100890f0`; n = own position for sub 1, echoed for sub 2); sub 3
@@ -130,7 +132,9 @@ sequenceDiagram
   position 1..4 from discovery, `+0x11` product, `+0x12` subtype, `+0x14` present), count at `+0x78`, app callback
   at `+0x140` (`0x28082680`). Handlers: Powercab `0x100080bc` / none; DT `0x100079d8` (accepts nothing) /
   `0x10007ad4`; product `0x18` `0x10008e34` / none. Getters: count `0x10007858`, by index `0x100078a4`, by address
-  `0x100078c8`.
+  `0x100078c8`. [verified on a unit: two 112 Plus gave count 2 and records {`0x100080bd`, 0, app record, version,
+  address 1 / 2, `0x23`, subtype 1, present 1}; the second cab's version word still read 0. With no cab the records
+  and the Powercab app records are all zero: they are filled when a cab attaches.]
 - **App object.** [verified offline] `0x280836dc` (`0x1630` bytes, getter `0x280c44f4`): DT records 4 x `0x1bc` at
   `+0`, product-`0x18` records 4 x `0x88` at `+0x6f0`, Powercab records 4 x `0x348` at `+0x910`. Each record starts
   with the driver unit pointer, then `0x2c`-byte parameter objects from `+4` in the order of the tables below
@@ -155,7 +159,8 @@ sequenceDiagram
   device ids `0x230001` / `0x230002` [inferred: from Powercab Edit's preset files]); addr = chain position (1 for a
   single cab). Integers: v0 = value, v1..v4 = 0. Floats: the IEEE-754 single's 32 bits, most significant first, split
   4 + 7 + 7 + 7 + 7 over v0..v4. Example, Level -10 dB to a 112 at address 1: `F0 00 01 0C 23 01 73 01 02 0E 0C 09 00
-  00 00 F7`.
+  00 00 F7`. [verified on a unit: Level -42.5 to address 2 went out as `F0 00 01 0C 23 01 73 02 02 0E 0C 11 28 00 00
+  F7`, and both app records' Level objects held -42.5.]
 - **Parameters.** [verified offline, emulated] Setting IDs are group 1 per preset; group 2 is + `0xc`, 1+2 linked
   + `0x18`, Global + `0x24`. A/B = even / odd idx: the odd (channel B) index carries group 2 to a 212's second
   speaker, and to a second 112 when it sits at an odd unit record.
@@ -180,11 +185,15 @@ sequenceDiagram
   channel and v1 to its right, each byte a mask of the cab's speaker paths (bit 0 speaker 1, bit 1 speaker 2). So
   the role says which link channel the cab plays: 1 the left, 2 the right, 3 both (a 112 sums them; a 212 plays
   left on speaker 1 and right on speaker 2). With the role table, two cabs of a family get left and right, three
-  get left, both and right, four left, left, right, right. How the cab treats the role is not in the Floor's
+  get left, both and right, four left, left, right, right [verified on a unit: with two 112 Plus the last message
+  after hot-plug was role 2, `00 03`, to address 2]. How the cab treats the role is not in the Floor's
   firmware (open question).
 - **Volume.** [verified offline, emulated] There is no master-volume parameter in the link protocol: the only
   loudness the Floor controls on a Powercab is Level (idx `0e` / `0f`), filled from Flat Level, Level or IR Level by
-  the active Mode. A remote-volume feature writes that setting (with a source other than `0x10`).
+  the active Mode. A remote-volume feature writes that setting (with a source other than `0x10`). The cab does
+  report its own rear Volume knob over the link [verified on a unit: two bytes in the received-SysEx buffer at
+  `0x280825d1` / `0x280825d2` moved with the knob only: 00 00 fully down, 7d 7f fully up, the same value back at the
+  same position]; which message carries it and what the Floor does with it are open.
 - **When messages go out.** [verified offline, emulated]
   - At hot-plug (event 0): identity request, role, then, unless Remote is Off, a full push driven by the Mode
     setting (`0xfc` Per Preset, `0x120` Global). Flat: idx 00, 01, 01, 0a, 0c, 0e, 10 (6 or 7 messages, Level is
@@ -192,6 +201,10 @@ sequenceDiagram
     A 212 gets the odd indexes as well.
   - After that: one message per setting write from any source except `0x10` (Mode writes from any source), gated
     by mode as in the table. With Remote Off nothing is sent.
+  - Seen on a unit [verified on a unit, two 112 Plus]: after hot-plug the last message sent was the role, so no
+    push followed it; after a Mode change the last message was Color (idx 10), the end of the push; a Voicing change
+    in Flat mode sent the single idx 01 message. The cab keeps its Flat Voicing through the Flat push: after Speaker -> Flat with Voicing
+    LF Flat it showed LF Flat, so the trailing 0 does not select FRFR on the cab.
 - **What the Floor accepts from a Powercab.** [verified offline]
   1. Reports with command byte `0x72` instead of `0x73`, class 02, idx 00..11, same layout and value coding (Color
      mapped back, Mode 3 / 4 read as 1 / 2). The object value is updated, then the matching setting is written with
@@ -403,7 +416,7 @@ ADSP-2146x register map]
   calls `0x28092cfc`. That sets the app's request bit `0x20` and wakes the app task, which closes the popup when
   layer 10 is the current layer and shows the previous layer again. Each knob turn (`0x280ddedc`) resets the count
   to 200; keys 6 / 7 close it at once. So the inspector closes about 2 s after the last turn (200 ticks of a little
-  over 10 ms).
+  over 10 ms) [verified on a unit: about 2 s].
 
 ## Hook points
 
@@ -422,19 +435,12 @@ ADSP-2146x register map]
 ## Open questions
 
 1. What L6 product `0x18` is. The firmware never names it; a Line 6 product-id list or such a unit would settle it.
-2. How a Powercab applies its role (host). The Floor's side is above; the cab's side needs the Powercab firmware, or
-   a test with two cabs on the link: the first should play only the left channel and the second only the right.
-3. Whether a Powercab talks unprompted, so the link stays alive. With no cab and then with a 112 Plus powered on the
-   L6 Link jack, read u8 `0x10084348` (1 = silent) and u8 `0x28082a7c` (override): expect `01` / `00` without the
-   cab and `00` / `01` with it; u8 `0x28082684` stays the Sample Rate setting code in both. If they stay `01` / `00`
-   with the cab, the cab only answers when asked and the override does not engage.
-4. The Powercab driver record on a unit. With the cab attached read u32 `0x280825b8` (count, expect 1) and the 24
-   bytes at `0x28082558` (record 0): expect `+0` = `0x100080bd`, `+0xc` the cab's firmware version, `+0x10` = 1,
-   `+0x11` = `0x23`, `+0x12` = 1 (112 Plus) or 2 (212 Plus), `+0x14` = 1. Then read the app record at `0x28083fec`:
-   `+0x34` is the cached wire Mode and the float at `0x28084288` the Level A value; after changing Level on the
-   Floor, the four words at `0x28082614` hold the last message sent (bytes big-endian in each word), which should
-   match the format above. Watching the cab's own screen after switching Mode to Flat shows whether it keeps the
-   stored Flat Voicing (the Flat push writes idx 01 twice, the voicing then 0).
+2. How a Powercab applies its role (host). The Floor's side is above and seen on a unit (role 2 to the second of
+   two 112 Plus); whether that cab then plays only the right channel is a listening test, or needs the Powercab
+   firmware.
+3. The rear Volume report: which message the cab sends, how its two bytes encode the knob (they are not linear in
+   the knob's angle), and whether the Floor acts on it. A read of the link task's receive path `0x100073a4` and the
+   Powercab SysEx handler `0x100080bc` settles the Floor's side.
 
 ## Addresses
 

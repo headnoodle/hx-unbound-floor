@@ -131,7 +131,8 @@ sequenceDiagram
     no other code that scans them was found. **The tick**: each pass ends with one class-3 post (`0x2808bacc`) and
     a 10,000 us sleep (`0x2808bad0`), and no other class-3 poster was found, so a tick is 10 ms plus the pass's run
     time [verified offline]. Hence 200 ticks are a little over 2 s, and a timed-bypass wait of N (the app adds 20
-    per tick) takes effect after about N / 2 ms ([controllers.md](controllers.md)). The volume knob is a pot on
+    per tick) takes effect after about N / 2 ms ([controllers.md](controllers.md)) [verified on a unit: the tempo
+    inspector closed about 2 s after it opened; a 1000 ms wait fired after about 500 ms]. The volume knob is a pot on
     ADC0 channel 7 (`0x100065f4`): the task divides the
     reading by 1023 and posts `{class 4, code 0, float 0..1}` when it has moved by more than a threshold or sits at
     0 or 1. The app's class 4 listener stores it as global parameter 157 (`0x9d`, `0x2808fe30`).
@@ -140,8 +141,10 @@ sequenceDiagram
   - Key codes [verified on a unit: the key-code scan with a screenshot per code and the event spy, FINDINGS
     2026-11-13 / 2026-11-14]: 0 Save, 1 Menu, 2 Home, 5 Action, 7 page right, 9 / 10 / 11 joystick down / left /
     right, 12..17 knob 1..6 press, 18 preset knob press, 19 joystick press, 31 TAP. From the code [verified
-    offline]: 8 is joystick up, and `0x20..0x2C` are the footswitches (`0x20 + k` is footswitch scan index k, read
-    as FS k+1 [inferred], [memory.md](memory.md)).
+    offline], with the effects seen on a unit [verified on a unit: the selected block's grid bypass byte and the
+    selection word read before and after each press]: 4 is BYPASS (toggles the selected block) and 8 is joystick up
+    (cursor up one row). `0x20..0x2C` are the footswitches: `0x20 + k` is footswitch scan index k, which is FS k+1
+    [verified on a unit: each switch held alone during a read of `0x28175ad4`, [memory.md](memory.md)].
   - **Codes 18 and 31 from the code.** [verified offline] 18 (preset knob press; the panel reads it on the pin next
     to the preset encoder) makes the app listener set nav bit `0x1000000`: the setlist view (view 4 + layer 5). The
     panel sends codes `0x14..0x1f` for the capacitive touch pads of FS1..FS12, so **31 is the touch pad of FS12
@@ -153,7 +156,10 @@ sequenceDiagram
     Save and Home inputs), and the main program has an LED output for it. A press (not in the browser) leaves the
     inspector's Action mode, selects the next amp-family block (browser categories 11 Amp+Cab, 12 Amp, 13 Preamp,
     wrapping; only the path in use under Preset Spillover) and goes to home + layer 1; in the browser it jumps to the
-    Amp category. Whether the Floor has a physical button on that input is open question 2.
+    Amp category. On the Floor it is the button with the amp / cab picture next to HOME [verified on a unit: on a
+    path with one Amp and one Preamp, two presses moved the selection from the Preamp to the Amp and back]. The
+    selection u32 `0x281f2030` is the grid position: 20 per path, a row A block at column + 1 (path 1 from 0, path 2
+    from 20) [verified on a unit: row A of both paths].
   - **App key listener** `0x280919d8` [verified offline, read in full]. Press: 1 Menu (nav bit `0x400000`), 2 Home
     (`0x100000`, skipped while the block inspector's ACTION is held), 3 (above), 4 arms BYPASS (`0x2818030c`), 18
     setlist, 19 marks the joystick held (`0x28188dac`, home view only). Release: 0 Save (`0x200000`, unless BYPASS
@@ -163,7 +169,7 @@ sequenceDiagram
     knob's controller assignment [verified offline]. **A BYPASS hold turns Global EQ on or off** (the byte read and
     written by `0x281506ac` / `0x281506d4`), only on the home view (view byte `0x28185241` = 0) and only when no knob
     was pressed during the hold (armed flag `0x2818030c` set, knob flag `0x2818074c` clear) [verified offline].
-    The on-unit key scan saw no clear effect from 4 or 8 on the home view (open question 3).
+    On a unit, BYPASS on a selected block toggles its grid bypass byte and greys its icon [verified on a unit].
   - **5 = Action**: in the Global Settings page inspector (`0x280c3838`) a press and release toggles the restore /
     factory-reset page (mode byte `+0x44`) [verified offline, emulated]. On the home screen it belongs to the block
     inspector layer, not the home view [verified offline]; its release on the home view opens the inspector's Action
@@ -189,6 +195,10 @@ sequenceDiagram
   to `0x108c` / `0x108d` on DSP 1, codes 2 and 3 to `0xf60` / `0xf61` on DSP 0 (table `0x2808c4a0`). `0x2808c2b0`
   resolves those parameters at boot and sets the gate byte `0x28175ad8`; nothing is posted before. The only class 5
   listener found is `0x280804a0`, part of the "BON" factory test screen (below), which reports over MIDI.
+  - On the Floor [verified on a unit: read-only reads of `0x28175a90` with cables plugged in and pulled out], code 2
+    is the guitar input and code 3 the Aux input; a plug in sets the bit (value 7 = inserted). Codes 0 and 1 stayed
+    low whatever was plugged into the phones, send, return, EXP 2 / 3, L6 Link or VARIAX jacks; the XLR mic input
+    was not tried. The EXP jacks are sensed by the pedal scan instead ([controllers.md](controllers.md)).
 
 ### Panel MCU: LED rings and scribble strips
 
@@ -239,7 +249,7 @@ displays) is in [panel.md](panel.md).
   - **The argument is a UI block family id**, a numbering of its own: it is neither the browser category nor the
     flow block type of [dsp_flow.md](dsp_flow.md). Values: 4; 5 and 6; 7; 8; 9; 10..13; `0x0e`, `0x0f` and
     `0x14..0x16`; `0x10..0x12`; `0x13`; every other value (the performance view passes `0x17`) gets the last pair.
-    Which core field holds it is not traced (open question 9).
+    Which core field holds it is not traced (open question 7).
   - By the colours, the families are [inferred]: 4 Distortion (gold), 5 / 6 Dynamics and EQ (yellow-green),
     7 Modulation (blue), 8 Delay (green), 9 Reverb (orange-red), 10..13 Pitch, Synth, Filter, Wah (violet),
     `0x0e` / `0x0f` / `0x14..0x16` Volume, Pan, Send, Return, FX Loop (green-cyan), `0x10..0x12` Amp, Preamp, Cab
@@ -339,7 +349,7 @@ Two objects: a grid model that mirrors the preset's blocks, and the view that dr
   ID `0x80` to `0x28091338`), cleared by the confirmation panel's kind 6 (`0x28091eb8`). `0x28093ed0` is the path
   (and DSP) in use; while spillover is on, every preset load (`0x28104484`) flips it 0 <-> 1 (`0x28091e94`), so each
   new preset goes to the other path [inferred: so that the old preset's tails keep sounding, from the setting's
-  name; open question 7]. With it set, the home view paints only that path (rows at y 162 / 234), the footswitch
+  name; open question 5]. With it set, the home view paints only that path (rows at y 162 / 234), the footswitch
   block picker lists only that path, key 3 searches only that path, and the selection moves to it.
 - **Title bar.** Preset number `+0x16c0` and name `+0x16f0`; "Bypass Assign" `+0x1720` / "Controller Assign"
   `+0x1750` replace them while layer 12 / 11 is up or the block inspector's mode is 3 (`0x280d5ac0`). Snapshot icon
@@ -432,7 +442,7 @@ Two objects: a grid model that mirrors the preset's blocks, and the view that dr
 
   - Every listener first checks the port against setting 13 Receive MIDI Clock (mirror `0x28188e98`): 1 accepts
     port 1 only, 2 port 0 only, 3 both, 0 none. By the setting's value names (1 MIDI, 2 USB), port 1 is the DIN
-    input and port 0 USB [inferred: open question 8].
+    input and port 0 USB [inferred: open question 6].
 - **Power-on footswitch modes and the factory test menu.** [verified offline, read] The boot (`0x28115688` onwards)
   ORs bits into the boot word `0x282c574c` for footswitches held at power-on (`0x2808c034(key)`), and
   `0x28114c64` turns the word into a boot mode. Besides the reset combinations ([storage.md](storage.md)):
@@ -494,7 +504,7 @@ Two objects: a grid model that mirrors the preset's blocks, and the view that dr
     the result into r3, the core from r4 into r0) are still inside the lock, so a BL there can replace them; the
     hook must leave r3 = the result and r0 = the core, as those moves do. Only block positions up to `0x27` reach
     the call, never an output (9, 19, 29, 39).
-  - **Recipe** [inferred: untested, open question 5]: in that hook, clear `item+0x28` of the items to hide, clear
+  - **Recipe** [inferred: untested, open question 4]: in that hook, clear `item+0x28` of the items to hide, clear
     the bits of subcategories left empty, zero the category word if none is left. Greyed items stay in the list
     (drawn grey by `0x280c9928`); the step functions skip them.
   - To remove an entry completely, edit the lists in the image: two boot passes read them once, `0x2813e6f4`
@@ -573,7 +583,7 @@ Two objects: a grid model that mirrors the preset's blocks, and the view that dr
     feature layer (registered after the stock ones) is not drawn while a stock layer is still shown: hide the node
     in `0x2818523c` first, then show yours with `0x2808a8b4`. Storing your node in `0x2818523c` (with the index byte
     `0x28185240` left at a value the fan-out ignores) lets the next stock navigation hide it through its handler
-    [inferred: untested, open question 5].
+    [inferred: untested, open question 4].
 
 ## Hook points
 
@@ -600,36 +610,24 @@ Two objects: a grid model that mirrors the preset's blocks, and the view that dr
 
 ## Open questions
 
-1. **Which jacks the four detect inputs are** (unit). Read the u32 at `0x28175a90` (4 bytes, read-only) before and
-   after plugging a cable into each jack in turn (the 1/4" inputs, EXP 1 / 2, the returns, XLR...). The bit that
-   flips names the jack; if the bit is 1 with the plug in, event value 7 (pin high)
-   means inserted, if 0, it means removed.
-2. **Whether a physical button sends key code 3** (unit). On the home view, with a preset that has two amp-family
-   blocks, press each control that has no known code and read the selection u32 at `0x281f2030` (4 bytes): a jump
-   to the next amp block names the button. Or read the panel receive state at `0x100805a0` (`0x18` bytes: buffer,
-   size, write index at `+0x10`) and the ring at `0x10080330` (`0x200` bytes) right after each press: each panel
-   message is 16 bytes ending in `{class, code, 0, 0, s32 value}`, the newest just before the write index. No
-   control giving code 3 means the input is not fitted on the Floor. The same read confirms the touch codes:
-   touching FS1..FS12 should give `0x14..0x1f` in order.
-3. **Keys 4 and 8 on the home view** (unit; the code makes 4 a bypass toggle on release and 8 a cursor up, but the
-   on-unit key scan saw no clear effect, probably because its selection was an empty slot or an input / output
-   stop). Select a real block on row A and press and release BYPASS: its bypass byte at `0x2818c104 + 0x2d + 16p +
-   col` (1 byte) should toggle. Put the cursor on row B and press joystick up: the selection u32 at `0x281f2030`
-   should change to the row A position.
-4. **The blink period in modes 6 and 10** (unit, camera): film a blinking ring and compare the period with its word
+1. **Detect codes 0 and 1** (unit). Read the u32 at `0x28175a90` (4 bytes, read-only) with and without an XLR cable
+   in the mic input: a bit that flips names it. If neither does, codes 0 and 1 are not wired to a jack.
+2. **The touch codes** (unit; needs a read of bank-1 RAM). Read the panel receive state at `0x100805a0` (`0x18`
+   bytes: buffer, size, write index at `+0x10`) and the ring at `0x10080330` (`0x200` bytes) right after lightly
+   touching each footswitch cap: each panel message is 16 bytes ending in `{class, code, 0, 0, s32 value}`, the
+   newest just before the write index; FS1..FS12 should give `0x14..0x1f` in order.
+3. **The blink period in modes 6 and 10** (unit, camera): film a blinking ring and compare the period with its word
    (about 0.9 x word or 1.0 x word); the check is in [panel.md](panel.md).
-5. **The untested recipes** (build): the browser hiding in the hook at `0x2814baea` and the new editing screen are
+4. **The untested recipes** (build): the browser hiding in the hook at `0x2814baea` and the new editing screen are
    [inferred] design advice; the wrapping of `0x280d1e7c` and the knob-step advice rest on code reads but have not
    been built either. A build on a unit settles each.
-6. **How long the tempo inspector stays up** (unit, look only; a confirmation): open it, touch nothing and time it
-   until it closes. The code gives 200 ticks of 10 ms plus run time, a little over 2 s.
-7. **Whether Preset Spillover keeps the old preset's tails** (unit, listen only): turn Preset Spillover on, play
+5. **Whether Preset Spillover keeps the old preset's tails** (unit, listen only): turn Preset Spillover on, play
    through a preset with a long delay or reverb tail, change preset while it rings. The tail still sounding confirms
    the [inferred] purpose of the path flip.
-8. **Which clock port is DIN and which USB** (unit + host, read-only): while a computer sends MIDI clock over USB
+6. **Which clock port is DIN and which USB** (unit + host, read-only): while a computer sends MIDI clock over USB
    only, read the two tracker state words (4 bytes each) at `0x28195678` (port 0) and `0x281958a0` (port 1). The
    one reading `0x28111565` (running) is the USB port; port 0 running confirms port 0 = USB.
-9. **What the UI block family id of `0x2808ad58` is** (open): find the core or record field its callers pass (the
+7. **What the UI block family id of `0x2808ad58` is** (open): find the core or record field its callers pass (the
    stomp footswitch code and the performance view) and how it maps to the browser category.
 
 ## Addresses
