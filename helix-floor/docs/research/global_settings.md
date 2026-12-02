@@ -46,16 +46,26 @@ sequenceDiagram
 ## Key facts
 
 - **Stores** [verified offline]: IDs `0..0x88` live in the main store at `0x284e80ac`, one 40-byte record each; IDs
-  `0x96..0xa4`, `0xbe..0xcb` (44-byte records) and `0xfa..0x17d` are three more stores (FINDINGS lists them).
+  `0x96..0xa4` (`0x284e66fc`), `0xbe..0xcb` (`0x284e6990`; both with 44-byte records: `+0` the DSP parameter id the
+  setting drives, `+4` the typed value, `+0x20` min, `+0x24` max, `+0x28` default) and `0xfa..0x17d` are three more
+  stores. [storage.md](storage.md) says what each set holds and which Globals file keeps it;
+  [editor_protocol.md](editor_protocol.md) maps the Global EQ.
 - **A main-store record** [verified offline, and in use by the settings framework on a unit]: `+4` the ID, then four
   `{type byte, u32}` pairs: `+8` the value, `+0x10` min, `+0x18` max, `+0x20` default. Ints are type 2, bools type 1.
+- **ID 0x38 (56)** [verified offline] is the Variax "Model Mag Mode", held per preset only (no global twin; firmware
+  default 0; [peripherals.md](peripherals.md)). It is not one of the spare IDs, which start at 57.
+- **Some settings' readers** [verified offline]: 0x7F (127) Auto Impedance is 0 "First Block" or 1 "First Enabled"
+  (value text `0x28095640`); the automatic input-impedance pass runs only while 0x1E (Guitar In-Z) is 0 (Auto)
+  (dsp_flow.md). 0x41 (65, Tap Tempo Pitch) gates the DSP tempo sub-message 0x10:
+  `0x28125af4` sends it as 1 only when 0x41 reads 1 (Transparent), and sends 0 whatever the setting
+  (dsp_messages.md).
 - **Limits** [verified offline]: `0x2814ea2c(record)` fills a record's type, min, max and default and sets the value to
   the default. It is the only place limits come from: the boot calls it for every record (`0x28151320`, call sites
   `0x2815139a`, `0x281513e2`, `0x2815155e`, `0x2815165e`, `0x28151704`), and "Restore Global Settings" calls it through
   `0x28150efc` (main store) and `0x281512d4` (IDs `0xfa..`). The page draws use a copy (`0x28150be8`).
 - **Loading** [verified offline]: the boot reads Globals file 1 (the main store) with `0x280fa8e8(1)`; the decoder
-  `0x280fa79c` writes only each record's type and value, by position, with no range check and no lock. After loading
-  the boot *applies* every setting (`0x280faa4c` -> `0x28150914`) but does not save anything.
+  `0x280fa79c` writes each record's type and value by position, and takes no lock. After loading the boot *applies*
+  every setting (`0x280faa4c` -> `0x28150914`) but does not save anything.
 - **Saving** [verified on a unit]: the setter `0x2814f448` marks the main store dirty (bytes `0x284e80a5` and
   `0x284e80aa`); a save worker then writes Globals file 1. The boot's settings init clears `0x284e80a0..0x284e80ab`
   near its end (`0x281514a4`), so anything marked dirty during the boot is forgotten unless marked again after that
@@ -67,6 +77,10 @@ sequenceDiagram
   (`0x280c3838`, its restore action) and deletes nothing.
 - **Spare IDs** [verified offline]: 57..63, 74, 118..125, 129..132 have empty labels, no stock reader or writer, and the
   setter's plain path (FINDINGS 2026-11-12); a value set on one is saved and restored like any other.
+- **Editor backup and restore keep the spare IDs** [verified offline]: the editor's Globals backup (command 0x55,
+  `0x280f42f0`) sends all 0x89 main records, spare IDs included, and the restore (0x56, `0x280fad4c`) stores each
+  `{id: value}` by its id (`0x280fac64`), then applies every main setting again except 34 and 45. A restore must
+  carry only IDs that belong to each set; a set that fails to decode resets the main store to its defaults.
 - **The screen is two parts** [verified offline]: view 3, a **3 x 2 grid of category icons** with a label under each
   (data block `0x2818884c`, 0x55c bytes, packed: view 3's node pointer follows it at `0x28188da8`), and layer 4, the
   **knob panel** below the divider at y 350 (data `0x281887fc`): category icon and title at the top left, a page bar,
@@ -80,52 +94,29 @@ sequenceDiagram
   page counts are a u32[6] at `0x280c3e74`. Four functions switch on the category with a six-case jump table each:
   slot -> ID `0x280c2cd8`, knob turn `0x280c3b08`, knob press (reset to default) `0x280c3738`, and the repaint after a
   setting changes `0x280c31f8`; a category past 5 gets empty slots and inert knobs.
+- **The page tables** [verified offline, emulated] (IDs in decimal, pages separated by "|"):
+  - Ins/Outs `0x280c3e2c`, 4 pages: 31, 8, 32, 150, 159, 153 (guitar pad, mic 48 V / gain / low cut, USB input
+    destination / trim) | 0-5 (the 1/4" and XLR outputs, sends / returns 1-4) | 160, 161, 156, 158, 6, 164 (re-amp
+    sources, volume knob, headphones, digital output and its level) | 7 (sample rate) and 5 empty slots;
+  - Preferences `0x280c3e8c`, 2 pages: 73, 65, 27, 103, 104, 128 | 127, 136 and 4 empty slots;
+  - MIDI/Tempo `0x280c3e5c`, 2 pages: 9, 10, 13, 76, 14, 15 | 11, 12, 77, 79, 135 and 1 empty slot;
+  - Footswitches `0x280c3e20`, 1 page: 17, 18, 19, 67, 20, 117;
+  - EXP Pedals `0x280c3e14`, 1 page: 68, 69, 70, 66, 71, 72;
+  - Displays `0x280c3e08`, 1 page: 25, 26, 102, 126 and 2 empty slots.
+
+  So a feature can add settings without a new page in Ins/Outs (5 free slots), Preferences (4), Displays (2) and
+  MIDI/Tempo (1). Ins/Outs also shows IDs from the 0x96.. store (150..164).
 - **Selection look** [verified offline]: a category's grid icon is a dim / lit picture pair (indexes in u32[6] arrays at
   `0x280835e8` / `0x28083600`) and its label turns from `0x666666` to white; there is no frame. The knob panel's icon
   and title come from u32[6] arrays at `0x280c3ea4` (picture indexes) and `0x280c3ebc` (text pointers); the title is set
   by `0x280cd274(text)` (at most 64 bytes) on every page paint.
 - **Unused stock pictures** [inferred]: the "Info" set (grid 690 / 691, 35 x 38; panel 435, 28 x 29) is not referenced by
-  any Global Settings array or other code found; the settings framework draws its padlock over them.
+  any Global Settings array or other code found: a scan of the main program for these numbers as immediates and as
+  16- and 32-bit table words found no use. The settings framework draws its padlock over them.
 
 ## Open questions
 
-- Which other screens (if any) read the Info pictures.
-- Whether HX Edit's Global Settings backup and restore round-trips the spare IDs' values (the protocol carries every
-  main-store record).
-
-## Addresses
-
-| Address | Name | | What |
-|---|---|---|---|
-| `0x28150828` | GET_VALUE | H | `(id, out)`: type at `out`, value at `out + 4`; takes the store mutex `0x284e8098` |
-| `0x2814f2a8` | store get | H | the main store's read |
-| `0x2814f448` | setter | H | switch on the ID; spare IDs take the plain path, which marks the store dirty |
-| `0x2814ea2c` | limits | H | `(record)`: type, min, max, default, value = default |
-| `0x28150be8` | limits copy | H | `(id, out)`: a copy of the record for drawing |
-| `0x28150bac` | setting class | H | `(id, out)` |
-| `0x280941c0` | value text | H | `(id, &{type, value}, out, size)` -> 0 |
-| `0x28094020` | long label | H | from the tables `0x28097c58` (long) / `0x28098acc` (short), 27 bytes per ID, IDs 0..0x88 |
-| `0x284e80ac` | main store | H | 137 records x 40 bytes |
-| `0x284e80a0` | main store state | H | dirty bytes `+5`, `+10` |
-| `0x28151320` | settings boot init | H | records, limits, loading, applying; clears the state at `0x281514a4` |
-| `0x28150efc` | reset main store | H | limits for every main record (Restore Global Settings) |
-| `0x281512d4` | reset `0xfa..` store | H | |
-| `0x280fa758` | Globals reset | H | deletes Globals files 0-2, 4-7 (keeps file 3) |
-| `0x280fa8e8` | Globals file read | H | `(file)`: 1 = the main store |
-| `0x280fa79c` | Globals decoder | H | writes type and value by position |
-| `0x280faa4c` | apply settings | H | every main setting through `0x28150914` |
-| `0x2818884c` | category grid data | H | `+5` category, `+8` / `+9` cursor; widgets from `+0xfc` |
-| `0x280c4258` | grid init | H | makes the six icons and labels (positions u32[6] at `0x28083618`, `0x28083630`, `0x28083648`; names `0x28083660`) |
-| `0x280c40b0` | grid paint | H | |
-| `0x280c4130` | grid show / hide | H | |
-| `0x280c3ed4` | grid move | H | `(data, direction 0..3, 4 = re-highlight)` |
-| `0x281887fc` | knob panel data | H | `+0xa` category, `+0xb` page |
-| `0x280c2cd8` | slot -> setting ID | H | `(panel, slot)` |
-| `0x280c2da4` | slot paint | H | `(panel, slot)` |
-| `0x280c2ee8` | page paint | H | title, icon, page bar, the six slots |
-| `0x280c3b08` | knob turn | H | listener; steps through `0x28150cb0(id, delta, 1)` |
-| `0x280c3738` | knob press | H | reset to default through `0x28150930(ctx, id, 1)` |
-| `0x280c31f8` | setting changed | H | repaints the slot showing that ID |
-| `0x280c3838` | page right / actions | H | incl. Restore Global Settings |
-| `0x280cd274` | panel title | H | `(text)` |
-| `0x280c3e74` | page counts | H | u32[6] |
+- Whether any screen reaches the Info pictures (690 / 691, 435) through a computed index: the callers of the picture
+  lookup that compute their index would have to be followed one by one.
+- Whether HX Edit's own Globals backup file keeps the spare IDs' values (the firmware sends and restores them): an
+  HX Edit backup and restore with a spare ID set.

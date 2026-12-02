@@ -11,18 +11,27 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([edito
 | `0x20003844` | usbBulk_onIpcTx | H | M0; channel-3 callback: M4 data -> bulk IN 0x81 |
 | `0x2000388c` | usbBulk_init | H | M0; struct 0x200081a0: IPC chan 3, IN 0x81, OUT 0x01, 512-B packets |
 | `0x20003950` | usbEcom_onIpc | H | IPC channel 2 handler (M4 -> M0): len 1..8 read data into 0x200087c0; len 0 sets status/flags (replaces the M name usbEcom_ctrlRequest) |
+| `0x2809cc18` | midiClk_addListener | H | (kind 0..3, cb, node) links a listener into the clock receiver's list +4+8*kind; app_init registers 3 -> 0x28090ca1, 0 -> 0x2809086d, 1 -> 0x28090b09, 2 -> 0x28090971 |
 | `0x280a170c` | ccModel_setValue | H | (model, slot, type, idx, delta): value += delta clamped to the type's min/max; field kinds 0x0d/0x15 with 0/1 on slots 6..18 also set the switch momentary; per-snapshot ... |
+| `0x280a2b74` | cc_typeName | H | (cc, type) -> 0x280a3ae8 + 10*type: 22 Command Center type names |
 | `0x280a34c0` | ccModel_typeAllowed | H | slot 0-5: types 0,8,0x12-0x14 + table; 6-18 (footswitches 1-13): 0,1,2,4,5 + table; 19-23: 0,3,10 |
 | `0x280a80fc` | ctrl_findParam | H | (model, block, half, -, param, flag, &idx) -> entry ptr of a kind-0 assignment or 0; 0x280a8184 same for setting id, 0x280a81e8 / 0x280a8254 for bypass (non-MIDI / MIDI) |
 | `0x280a8184` | ctlModel_findById | H | kind 1, u16 id at +0x30 |
 | `0x280a81e8` | ctlModel_findBypass | H | kind 2, controller type != 0x12, pos |
 | `0x280a8254` | ctlModel_findBypass12 | H | kind 2, controller type == 0x12, pos |
+| `0x280b1b08` | svc0_debugLog | H | service 0: 0xBC -> {'#',len,ff,0,0,0}+last log line if pending; 0xBB end; else '"FILL' |
 | `0x280b1d30` | favorites_addFromBlock | H | copies a block (HelixCore_281384b0, 0x122 B) plus its footswitch and two controller assignments into entry idx, saves |
 | `0x280b1ed8` | favorites_delete | H | removes an entry, shifts, saves, notifies |
 | `0x280b1f94` | favorites_rename | H | writes name, saves, notifies the editor (0x28104ba0) |
 | `0x280b200c` | favorites_swap | H | swaps two entries, saves, notifies |
 | `0x280b2af4` | favorites_insertEntry | H | inserts or replaces a full 0x150 B entry (librarian path), saves |
 | `0x280b2c54` | favorites_applyToPosition | H | (model, idx, pos) loads the favorite into a block position (HelixCoreExtensions_28147dc8, Looper category via _28147e94) and restores its assignments |
+| `0x280c3e08` | gs_pageTable_displays | H | Displays, 1 page |
+| `0x280c3e14` | gs_pageTable_expPedals | H | EXP Pedals, 1 page |
+| `0x280c3e20` | gs_pageTable_footswitches | H | Footswitches, 1 page |
+| `0x280c3e2c` | gs_pageTable_insOuts | H | Ins/Outs, 4 pages (settings_pages.out) |
+| `0x280c3e5c` | gs_pageTable_midiTempo | H | MIDI/Tempo, 2 pages |
+| `0x280c3ebc` | gs_categoryTitles | H | u32\[6\] title pointers: Ins/Outs, Preferences, MIDI/Tempo, Footswitches, EXP Pedals, Displays |
 | `0x280e9014` | appEditServer_selectService | H | svc=body\[0\] (<=6), calls the open hook or echoes svc |
 | `0x280e9080` | appEditServer_start | H | stream port 0xED server (editor) |
 | `0x280e916c` | svc5_handler | H | returns the length: later service-5 data is consumed and ignored |
@@ -37,7 +46,11 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([edito
 | `0x280e9a78` | bandstationMsgServer_sendTyped | H | same with an explicit header type (echo/refuse) |
 | `0x280e9b3c` | bandstationMsgServer_session | H | server+0x1e8 mask: no store to it anywhere (scan of every str #0x1e8 / port+0x1e0); servers are bss (0x281bb7d0 0xED, 0x281bbcdc 0xEF, 0x281c66d0 0xF0) so the mask is 0 ... |
 | `0x280e9e10` | bandstationMsgServer_task | H | accept loop, then session |
-| `0x280eac14` | svc1_usbFileManager | H | service 1 (usbFileManager.c): byte commands over the store registry: 0x20/0x40/0x05/0x90 mode, 0 size, 1 open (store byte 5, file byte 1), 2 list stores, 3 read/write ... |
+| `0x280ea1bc` | svc1_cmdOpen | H | {b1 file, b5 store}: registry store (set up if absent); read mode 0, write mode 1; mode 5 raw stream |
+| `0x280ea294` | svc1_cmdListStores | H | reply {u8 idx, u8 len, name} per used registry entry |
+| `0x280ea880` | svc1_cmdSize | H | u32 size: write mode echo, mode 5 whole-dump size, else file size (rjfs_size) |
+| `0x280ea9f0` | svc1_cmdDumpChunk | H | mode 5: next chunk (<= b1..4, cap 0x138d) of msgpack array of every file as str |
+| `0x280eac14` | svc1_usbFileManager | H | commands 0,1,2,3,4,0x10,0x80 + modes 0x20/0x40/5/0x90 (see findings A2) |
 | `0x280eb450` | usbRequests_init | H | Requests worker |
 | `0x280eb478` | usbNotify_queue | H | queue to the notify sender |
 | `0x280eb49c` | usbRequests_allocJob | H | -> 0x280e9480(pool,stream,len,0,asyncFn,0) |
@@ -47,8 +60,8 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([edito
 | `0x280ebb1c` | notifyServer_start | H | stream port 0xF0 |
 | `0x280ed488` | usbReply_initBuffers | H | reply buffers at boot |
 | `0x280ed4d8` | usbSession_getMode | H | current mode byte |
-| `0x280ed4e4` | usbSession_acquire | H | -32 if another mode holds it |
-| `0x280ed524` | usbSession_release | H | pseudo-cmd 0xFE |
+| `0x280ed4e4` | usbSession_acquire | H | (mode, &cur): sets 0x281c910a, UI input lock 0x28177adc=1 (0x2808c298), MIDI rx off (0x28110668(0)); -32 if another mode holds it |
+| `0x280ed524` | usbSession_release | H | clears the mode, MIDI rx on, UI input lock off (0x2808c2a4); only caller the 0xFE path |
 | `0x280ed570` | usbReply_getWriter | H | (svc)->{ctx,write} |
 | `0x280ed594` | usbReply_prefixLenPtr | H | per-service prefix length word |
 | `0x280ed5b8` | usbReply_prefixBuf | H | 100 B per service |
@@ -64,11 +77,11 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([edito
 | `0x280edfac` | usbReply_buildErrResult | H | err>=0 -> nil else {0x6f:err} |
 | `0x280ee06c` | edReply_elementRecord | H | replies {0x0d pos, 0x18 record (0x28100940)} or nil when the record kind is 8; used by 0x1a/0x1b/0x27/0x28/0x2d |
 | `0x280ee1ec` | usbSvc_cmdBeginSession | H | pseudo-cmd 0xFF: exclusive mode (svc2->1, svc6->2) |
-| `0x280ee2a8` | usbSvc_dispatch | H | hf_usbServiceMessageHandler.c; parse {0x66,0x64,0x65}, validator->sync/async; no Ghidra function |
+| `0x280ee2a8` | usbSvc_dispatch | H | created in Ghidra copy: parse {0x66,0x64,0x65}, validator, sync/async; 0xFF / 0xFE session pseudo-commands |
 | `0x280ee594` | libCmds_registerAll | H | inits 0x280f0528 + librarian ids; repo trampoline site |
 | `0x280ee62c` | libcmd11_ping | H | created; requires {0x52: x} (validator 0x280f0d84, else -3); reply ok nil |
 | `0x280ee6f0` | mpBuf_append | H | bounded buffer writer used by the reply builders |
-| `0x280ee718` | libcmd01_getPresetNames | H | hx_ctl CMD_LIB_PRESET_LIST |
+| `0x280ee718` | libcmd01_getPresetNames | H | librarian/editor 0x01 {0x6b setlist, \[0x65\]}: array16 of 128 {u16 index: name} or, with 0x65, {index: {0x6d,0x7b,0x7c,0x7d}} |
 | `0x280ee7b8` | libcmd02_writeSetlistFile | H | async: writes setlist 0x6b's file whole (-46 if over the store's file limit), calls 0x28106104 and 0x28105ca0 (setlist reload: inferred), posts event 0x302; completion ... |
 | `0x280ee8ec` | libcmd03_renameSetlist | H | async: 0x281042fc -> 0x28105538 copies 16 chars into the setlist names (Globals file 3) unless unchanged; completion always 0/nil |
 | `0x280ee914` | libcmd0e_getSetlistFileTags | H | sync {0x6b/0x7e setlist}: reads the setlist file (<=0x1e03 B else -42) and replies array16(128) of {file index: change tag u32 (rjfs_fileTag) or nil when the file is ... |
@@ -86,6 +99,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([edito
 | `0x280ef274` | libcmd08_importPresetAndName | H | async; as 0x05 (preset file 0x6e to setlist 0x6b slot 0x6c, marketplace flag -> market store) and also sets the slot's name 0x6d in the setlist index (0x28104358) ... |
 | `0x280ef428` | libcmd71_getFavorite | H | sync {0x76 idx}: reply the full favourite map {0x76 idx, 0x44 byte0, 0x6d name, 0x40 block record, 0x23 footswitch {0x46,0x41}, 0x20/0x21 controller assignments} ... |
 | `0x280ef4dc` | libcmd6a_exportStore | H | sync {0x6b/0x7e store}: store must be 0-3 or 5 (user stores) else -46; streams every file as an array of str (0x280ede04) |
+| `0x280ef534` | libcmd0e_entryWriter | H | 0x0E entry: {0xcc low byte of file index: 0xce tag (rjfs_fileTag) or nil if empty}; first entry writes array16 128 |
 | `0x280ef5e0` | libcmd70_listFavorites | H | sync, no params; reply array of {0x76 index, 0x40 model id, 0x69 second model id (-1 none), 0x6d name} per favourite. Store: <=128 x 0x150-B entries, count at +0xa800 ... |
 | `0x280ef830` | libcmd6c_storeInfo | H | sync {0x6b/0x7e store}: same check; reply {0x6d name, 0x7f number of files} |
 | `0x280ef91c` | libcmd12_getPresetAttrs | H | created; sync {0x6b,0x6c}: reply {0x6d name ('default name' fallback), 0x7b marketplace bool, 0x7c bool, 0x7d id} |
@@ -111,6 +125,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([edito
 | `0x280f24f8` | edcmd48_setGlobalEqOn | H | sync {0x3f bool}: setting 0xcb (Global EQ on/off); nil |
 | `0x280f255c` | edcmd28_setBlock | H | sync {0x62 pos, 0x64 record}: sets the block (model + params); split models 0x100-0x102/0x233 at pos n*20+10 set the split type; rechecks the block's favourite link ... |
 | `0x280f26b0` | edcmd29_setBlockEnabled | H | sync {0x62 pos (default selected), 0x3b bool (default toggle)}: HelixCore bypass set; reply nil or error |
+| `0x280f2704` | edcmd1c_clearBlock | H | editor 0x1C {0x62 pos}: removes the block (helixCore_clearBlock 0x281392f4); closes the looper view if it was the looper; nil |
 | `0x280f27e4` | edcmd4e_setSelectedBlock | H | sync {0x62 pos, 0x1a half}: 0x281043ec(pos, half) sets the selected block and dual-block half (half > 1 -> 0), posts event 0x1303; nil |
 | `0x280f2b50` | edcmd21_getSwitchData | H | sync {0x66 n 1..13}: reply {0x66 n-1 (0-based), 0x41 momentary, 0x6d label or nil, 0x42 colour or nil, 0x43 nodes or nil} |
 | `0x280f2be0` | edcmd22_setSwitchData | H | sync: writes ctx+0x14 into switch n-1 with 0x280f9d30 (which expects the 0x21 switch layout, not the node layout the validator fills: the two do not match); refresh; nil |
@@ -126,8 +141,14 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([edito
 | `0x280f2f88` | edcmd3c_clearSwitchLabel | H | sync {0x66 fs}: label flag 0 (auto label again); nil |
 | `0x280f2fb8` | edcmd3d_setSwitchColour | H | sync {0x66 fs, 0x42 colour 0..11}: custom colour + colour flag 1; nil |
 | `0x280f2ff8` | edcmd3e_clearSwitchColour | H | sync {0x66 fs}: colour flag 0 (auto colour); nil |
+| `0x280f302c` | edcmd41_42_setAssignMinMax | H | editor 0x41 / 0x42: copies the u32 of 0x77 into min (+0x1c) / max (+0x24); type byte unchanged; nil |
+| `0x280f3098` | edcmd7b_setSnapshotControl | H | editor 0x7B: Snapshot Control flag (0 = On) at +0x40 (param) / +0x32 (setting) from 0x81; marks preset edited; nil |
+| `0x280f311c` | edcmd40_setAssignCc | H | editor 0x40: sets the assignment's CC number (+0x14) from 0x47; bypass targets use the MIDI-bypass entry; nil |
+| `0x280f3194` | edcmd60_setBypassThreshold | H | editor 0x60 (bypass target): entry +0x31 = 0x5f threshold %; nil |
+| `0x280f31e0` | edcmd61_setBypassWait | H | editor 0x61 (bypass target): entry +0x32 u16 = 0x60 wait ms; nil |
+| `0x280f3224` | edcmd7a_setBypassBehaviour | H | editor 0x7A (bypass target): entry +0x36 = 0x80 behaviour; nil |
 | `0x280f32fc` | edcmd53_54_blockClipboard | H | sync, by id: 0x53 copies the element at pos into core+0x50ec (0x28139548); 0x54 pastes it to pos (0x281395e0) and refreshes; nil |
-| `0x280f337c` | edcmd56_setAllGlobals | H | async: collects the str16 pieces, applies the 0x55-format map (0x280fad4c, source 5); -116 while flag 0x2818f838 != 1; completion 0/nil or 0xff {0x6f} |
+| `0x280f337c` | edcmd56_setGlobals | H | pauses the sweep for the Globals write and returns -0x74 while the sweep is not done |
 | `0x280f3480` | edcmd57_reset | H | 0x28114d88(value) |
 | `0x280f348c` | edcmd79_bootRequest | H | sync {0x3f u16}: non-zero writes the persistent boot request (0x28110b60; used at the next restart, no restart now); 0 or no key deletes it (0x28110c1c); nil. |
 | `0x280f34ec` | edcmd58_selectSnapshot | H | sync {0x5c}: snapshotModel select; reply nil or error |
@@ -136,10 +157,10 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([edito
 | `0x280f364c` | edcmd15_setEditBuffer | H | async: collects the str16 pieces, runs 28104584, then sends the completion; HX Edit waits for the whole rebuild |
 | `0x280f372c` | edcmd76_applyFavoriteToBlock | H | sync {0x76 idx, 0x62 pos}: loads favourite idx into the block at pos (model must be available else -19), links block->favourite, restores the favourite's footswitch and ... |
 | `0x280f3780` | edcmd77_saveBlockAsFavorite | H | sync {0x76 idx, 0x62 pos, \[0x6d name\], \[0x1f insert\]}: captures the block (0x122-B record) plus its footswitch and up to 2 controller assignments into favourite idx ... |
-| `0x280f3814` | edcmd_blockRecordGetSet | H | (was edcmd_paramCommon L) body of 0x1a/0x2d (get) and 0x1b/0x27 (set): set path writes the element record via 0x28147dc8, for kind 6/7 first substituting the stored user ... |
+| `0x280f3814` | edcmd_blockRecordBody | H | uses the model default record only when its kind is 6/7, else the sent record; clears +0xf for 7 model ids |
 | `0x280f39c0` | edcmd1b_27_setBlockRecord | H | sync {0x62 pos, 0x63 record}: set element (see 0x280f3814); ids 0x1b and 0x27 are the same entry |
 | `0x280f39d8` | edcmd1a_2d_getBlockRecord | H | sync {0x62 pos}: reply {0x0d pos, 0x18 block record} or nil if empty; ids 0x1a and 0x2d are the same entry |
-| `0x280f39f0` | edcmd2b_moveBlock | H | also 0x33 |
+| `0x280f39f0` | edcmd2b_moveBlock | H | editor 0x2B = 0x33 {0x4b from, 0x4c to}: helixCore_moveBlock then selects the destination; nil |
 | `0x280f3a98` | edcmd16_getEditBuffer | H | editor 0x16 (not in the Ghidra export): same container into the 0x5000 buffer 0x280fba30, writer 0x280fdb94 or 0x280fdc74 with the other DSP's records from the stored ... |
 | `0x280f3cbc` | edcmd4a_setGlobalEqParam | H | sync {0x76 i, 0x77 v}: sets setting 0xbe+i (raw id when i >= 14); refresh; nil |
 | `0x280f3d2c` | edcmd43_ccSetSlot | H | same code as 0x31: {0x18 slot, 0x4d type, 0x4e values / 0x51 value}: 0x2809faa8; nil |
@@ -150,30 +171,32 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([edito
 | `0x280f4150` | edcmd4d_resetGlobalEq | H | sync: resets settings 0xbe..0xcb to defaults, then replies as 0x4c |
 | `0x280f41b0` | edcmd49_getGlobalEqParam | H | sync {0x76 i}: reply {0x76 i, 0x77 setting 0xbe+i (raw id when i >= 14), 0x3f Global EQ on} |
 | `0x280f42f0` | edcmd55_getAllGlobals | H | sync, no params: reply result = one str holding {0: ids 0x96..0xa4, 1: 0xbe..0xcb, 2: 0..0x88, 3: 11 model-list records, 4: 0xfa..0x17d}, each an array of {id: value} ... |
+| `0x280f451c` | edcmd24_getControllerAssign | H | reply = 0x280aa158 map; for kind 0 min/max replaced by the parameter's full range; bypass CC from the MIDI entry |
 | `0x280f4730` | edcmd4b_resetSetGlobalEqParam | H | function created: sync {0x76 i, 0x77 v}: resets 0xbe+i to default (0x28150930) then sets v; replies like 0x49 |
 | `0x280f48bc` | edcmd30_ccGetSlot | H | sync {0x18 slot}: reply {0x18 slot, 0x4d type, 0x4e \[value bytes\]} |
 | `0x280f4a34` | edcmd34_nudgeBlockLeft | H | sync {0x4b pos, 0x4c (only for the changed-mark)}: moves the block at pos to pos-1 (0x28139144, exchange with the neighbour); reply nil |
 | `0x280f4acc` | edcmd35_nudgeBlockRight | H | as 0x34 but to pos+1 (0x28138f94) |
-| `0x280f4b64` | edcmd1e_setParam | H | (was edcmd1e_paramQuery L) sync: helixCore_setParam(preset, pos, {model sel, index, model-param flag}, value); reply {0x62, 0x1d, 0x1a (1 unless sel -2), 0x1c (one ... |
+| `0x280f4b64` | edcmd1e_setParam | H | sync: helixCore_setParam(preset, pos, {model sel, index, model-param flag}, value); reply {0x62, 0x1d, 0x1a (1 unless sel -2), 0x1c (one byte), 0x77 value} |
 | `0x280f4d54` | edcmd17_getCurrentPreset | H | sync: setlist, preset, name, ..., key 0x53 = \[cost total of DSP 0 (flow+0xA88, 1500 + blocks), literal 0\]; the cost is read under dsp_model_lock |
+| `0x280f5560` | edcmd25_body | H | set assignment by kind; bypass: unassign footswitch, ctrl_assignBypass, EXP behaviour, optional MIDI-CC bypass entry (src 18, 5, 300) |
 | `0x280f5914` | edCmds_registerGlobals48_4d | H | registers 0x48..0x4D with validator 0x280f71a8 |
 | `0x280f5e34` | edval_loadPreset | H | {0x6b,0x6c} |
 | `0x280f5f54` | edval_getGlobal | H | params must be exactly fixmap 1 {0x76 id}; id < 0x17e -> ctx+0x10 else -3; any other shape returns 0 leaving id 0 |
 | `0x280f5fbc` | edval_setGlobal | H | fixmap 2 required: 0x76 id (< 0x17e) -> +0x10, 0x77 bool/int/float -> typed +0x14; both required (-3); the jump table on ids 0x0e..0x1e only reloads the same id |
-| `0x280f6168` | edval_blockPos | H | (was edval_blockId {0x1a} L) 0x62 pos -> ctx+0x10; 0x1a 0/1 -> +0x14 (default 0; at pos 19 1 when the core's element state is 2); other keys -3. Used by 0x1a 0x1c 0x2d ... |
-| `0x280f6278` | edval_blockRecord | H | (was edval_paramValue {0x62,0x63} L) 0x62 pos -> +0x10; 0x1a -> +0x14; 0x63 block record -> +0x18 (0x28101080: key 0x13 kind -> +0, key 0x1c u32 -> +1, key 0x14 body -> ... |
+| `0x280f6168` | edval_blockPos | H | 0x62 pos -> ctx+0x10; 0x1a 0/1 -> +0x14 (default 0; at pos 19 1 when the core's element state is 2); other keys -3. Used by 0x1a 0x1c 0x2d 0x2e 0x2f 0x4e |
+| `0x280f6278` | edval_blockRecord | H | 0x62 pos -> +0x10; 0x1a -> +0x14; 0x63 block record -> +0x18 (0x28101080: key 0x13 kind -> +0, key 0x1c u32 -> +1, key 0x14 body -> +5); other keys -3 |
 | `0x280f63a4` | edval_setBlock | H | validator of 0x28: 0x62 pos -> ctx+0x10; 0x64 block record -> +0x14 (type +0x14, model u32 +0x15) |
 | `0x280f6478` | edval_blockEnable | H | validator of 0x29/0x66: 0x62 pos -> ctx+0x10 (default selected block); 0x3b true/false -> +0x14 (default = !current enabled) |
 | `0x280f6598` | edval_pathEnd | H | validator of 0x2a: 0x62 pos -> ctx+0x10; 0x33 -> +0x14; 0x34 -> +0x15 (the other cleared) |
-| `0x280f6694` | edval_setParam | H | (was edval_paramQuery L) 0x62 pos -> +0x10; 0x1a 0 -> +0x14=-2, 1 -> -3 (else -3 err); 0x1c u32 -> +0x18; 0x1d bool only -> +0x1c (true 0, false 1); 0x77 ... |
+| `0x280f6694` | edval_setParam | H | 0x62 pos -> +0x10; 0x1a 0 -> +0x14=-2, 1 -> -3 (else -3 err); 0x1c u32 -> +0x18; 0x1d bool only -> +0x1c (true 0, false 1); 0x77 nil/bool/int/float -> typed value +0x1d ... |
 | `0x280f689c` | edval_footswitchNum | H | validator of 0x21/0x23: params {0x66: n} with n 1..13 -> ctx+0x10 (else -3); no map -> 0 |
 | `0x280f6900` | edval_switchData | H | 0x66 n (1..13 else -3) -> +0x10; 0x46 -> parsed by 0x280c11b8 into ctx+0x14 (needs 0x66 first); other keys -3 |
-| `0x280f69fc` | edval_blockMove | H | {0x4b from,0x4c to} |
+| `0x280f69fc` | edval_blockMove | H | validator of 0x2B/0x33/0x34/0x35: 0x4b -> ctx+0x10 and +0x14, 0x4c -> +0x14 (last key wins: send 0x4b first) |
 | `0x280f6ad0` | edval_footswitchOps | H | (see the note) |
 | `0x280f6cb0` | edval_commandCenter | H | 0x18 slot -> ctx+0x10 (<24); 0x4d message type -> +0x11 (<22); 0x4e array of byte values -> count +0x12, bytes +0x13..; 0x51 single value -> +0x13; 0x1c -> +0x18 ... |
-| `0x280f6e54` | edval_controller | H | created function; defaults kind(+0x10)=2, target(+0x14)=-1. 0x18/0x62 target pos -> +0x14; 0x1a -> +0x24 and +0x18=-2/-3; 0x1c param -> +0x1c, kind 0; 0x5e u16 id -> ... |
-| `0x280f71a8` | edval_globalEq | H | (was edval_globals48 L) validator of 0x48-0x4d: 0x76 -> +0x10 (one byte), 0x77 -> +0x14 typed value, 0x3f -> +0x1c; other keys -3 |
-| `0x280f73f8` | edval_blockPosDefault1 | H | (was edval_cmd53 L) 0x62 or 0x18 pos -> +0x10, default 1; other keys -3; for 0x53/0x54 |
+| `0x280f6e54` | edval_controller | H | keys: 0x62/0x18 pos, 0x1c param (kind 0), 0x5e setting id (kind 1), default kind 2 bypass; 0x1a sel, 0x1d, 0x4a src +0x31, 0x47 cc +0x32, 0x5f +0x3c, 0x60 +0x3e, 0x80 ... |
+| `0x280f71a8` | edval_globalEq | H | validator of 0x48-0x4d: 0x76 -> +0x10 (one byte), 0x77 -> +0x14 typed value, 0x3f -> +0x1c; other keys -3 |
+| `0x280f73f8` | edval_blockPosDefault1 | H | 0x62 or 0x18 pos -> +0x10, default 1; other keys -3; for 0x53/0x54 |
 | `0x280f74c4` | edval_globalsBlob | H | fixmap 1 {0x6e str16} only: length -> +0x10, data offset -> +0x12; anything else -3 |
 | `0x280f75dc` | edval_u16_3f | H | {0x3f: u16} |
 | `0x280f76a0` | edval_snapshot | H | 0x5c snapshot -> ctx+0x10 (<8 else -3); 0x6d str -> copied to +0x14 (17 B); 0x42 -> +0x25 (0..11 else -3) |
@@ -183,14 +206,19 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([edito
 | `0x280f7a5c` | usbServiceTable_get | H | returns 0x280f7a64 |
 | `0x280f7a64` | g_usbServiceTable | H | 7 x {handler,openHook,buf,bufsize,port}; svc 2 librarian, 4 notify, 6 editor |
 | `0x280f8c50` | mp_writeCString | H | NUL-terminated str: fixstr if len+1<32 else str16 |
-| `0x280f9260` | stompSerializer_switch | H | 0x21 reply builder: node {0x3b on, 0x44 type, 0x42 RGB int, 0x45 target}; target {0x6d} / {0x6d,0x62,0x1d,0x1a,0x1c,0x78{...}} / type 4 {0x6d,0x62,0x5e,0x78} |
+| `0x280f9260` | stompSerializer_switch | H | 0x78 map {0x38 u8; kind 1 0x32{0x39 u8,0x76 u32}, 2 0x35, 3 0x36, 4 0x33, 5 0x34}; type-4 nodes 0x78 nil |
 | `0x280f9d30` | fsStomp_writeSwitchRecord | H | (model, fs, rec): momentary +0, label flag +1, label +2, colour flag +0x13, colour +0x14, count +0x15, nodes at +0x18 step 0x3c -> slot and node list |
-| `0x280fad4c` | globalSerializer_applyAll | H | parses {set 0..4: \[{id: value}...\]} and sets each (set 0 reset first, 0x28150f48); same sets as 0x55 |
+| `0x280fac64` | globalSerializer_decodeSet | H | (see the note) |
+| `0x280fad4c` | globalSerializer_applyAll | H | 0x56 apply: sets 0..4; then setting_setById for every main id except 34, 45; error -> main defaults |
 | `0x281043ec` | select_block | H | (pos, row): stores the selection and posts preset-manager message {3, 0x13, new pos, old pos, row, old row} |
+| `0x28105ca0` | setlist_reloadTransfer | H | same for the 'Transfer Setlist' cache 0x281ebf58+0x254 |
+| `0x28106104` | setlist_reloadCurrent | H | reads the current setlist file list (128 x {u32 file, name\[32\]}) into 0x281e8f58+0x1d0; resets order; event 0x100 |
+| `0x28107904` | presetMarket_setInfo | H | (file, flag, b, c) -> 0x28102ddc stores {u32 c, u32 b, u16 flag} in the marketplace index file + bitmap bit |
 | `0x28109f84` | msgRouter_rxTask | H | splits a transfer into messages (pad 4), routes by dst/mask |
 | `0x2810a258` | msgRouter_lookup | H | {addr,mask,port}: narrowest mask wins |
 | `0x2810a3e8` | msgHdr_unpack | H | w0=type<<28/ver<<26/len, w1=src/dst<<16 |
 | `0x2810a404` | msgHdr_pack | H | inverse of msgHdr_unpack |
+| `0x2810bf34` | dsp_msg_channels_init | H | (dsp, router, addr, mask) creates DSP dsp's link port and adds route {addr, mask}; boot 0x281157e6/0x281157f4: {0x100,0xff} -> DSP 0, {0x200,0xff} -> DSP 1 |
 | `0x2810f3cc` | bulkUsb_onIpcRx | H | M4; no Ghidra function; reads payload, calls usbLink_rx |
 | `0x2810f45c` | bulkUsb_send | H | M4; ipc_send(3,0,min(len,0x200),data) |
 | `0x2810f4c8` | bulkUsb_init | H | M4; registers IPC channel 3, sizes 0x200 |
@@ -207,6 +235,10 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([edito
 | `0x2814bc38` | core_favLinksAfterDelete | H | links > idx decremented |
 | `0x2814bc60` | core_favLinksClear | H | links == idx set to -1 |
 | `0x28150930` | setting_resetToDefault | H | (core,id,src) writes a setting's stored default (main, 0x96, 0xbe and 0xfa stores) |
+| `0x2818f838` | appBgModelCache_done | H | 1 once the preload sweep finished; gates editor 0x56 (dump: 1) |
 | `0x281931c0` | g_irStore | H | user IR rJFS store |
+| `0x281c910a` | g_usbSessionMode | H | 0 none, 1 librarian, 2 editor (0xFF pseudo-command) |
 | `0x281c927c` | g_usbCmdTable | H | (see the note) |
 | `0x281d2644` | g_irImportState | H | +0 state,+8 slot,+0x60 total,+0x64 received,+0x68 header image,+0x268 seq |
+| `0x281e9128` | g_currentSetlistFiles | H | 128 x 0x24 {u32 preset file index, char name\[32\]}; dump shows a permuted mapping |
+| `0x284e66fc` | g_ioSettingsStore | H | 15 records of 0x2c, ids 0x96..0xa4 (I/O settings) |

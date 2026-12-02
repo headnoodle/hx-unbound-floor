@@ -57,8 +57,10 @@ flowchart TD
   float (min / max / default are floats), 2 int and 1 bool (plain integers), 6 data (IR data, modulator commands).
   7,120 parameters; slots ascend within each model, and every loadable model's slot set equals its blob's
   parameter-map slot set.
-- **State record** (20 bytes): `{0, meta offset, name symbol, type, index}`, 7,077 of them. No ARM accessor reads the
-  state table [inferred: no function uses model words 6 / 10].
+- **State record** (20 bytes): `{0, meta offset, name symbol, type, index}`, 7,077 of them. Nothing in Entry 0 reads
+  the state table: the ARM's model-database module (`0x10010a04..0x10011070`) has readers for models, groups,
+  options, parameters, outputs, meta lists and strings but none for states, and its state block `0x28172990` and the
+  Entry 4 stream `0x282c5780` are used only by that module and the boot open (`0x281159bc`).
 - **Output record** (28 bytes): `{0, meta offset, name symbol, type, output id (from 1), min, max}`, 96 of them
   (meters, tuner note, gain-reduction events); read by `0x10010e38` for subscriptions.
 - **Group record** (32 bytes, the "harness group"): `{meta count 1, meta offset, name symbol, group index (= its
@@ -75,17 +77,20 @@ flowchart TD
 - **Header** (6 words, magic `0x28267e5e`, 12,735,540 bytes stock): magic, 4, number of blobs (863), directory
   offset (6), Blob 0 offset (`0x6c4`), total words. The directory is nblobs x `{length, offset}` in words; stock
   packs header, directory and blobs with no gaps.
-- **Blob 0, the composite library** (`0x7a612` = 501,266 words). Header: [0] 2; [1..2] a 5-word table; [3..5] total
-  DM / PM / SDRAM of both roots; [6] total composites; [`0xa..0xb`] the 2 root records (at word `0x17`); [`0xc..0xd`]
-  an empty 4-word table; [`0xf..0x10`] 457 composites, table at word `0x3f`, 7 words each.
-- **Composite header** (7 words): [0], [1] two counts (meaning open), [2] member count, [3] member table, [4] port
-  record count (4 words each), [5] port table, [6] 0.
+- **Blob 0, the composite library** (`0x7a612` = 501,266 words). Header: [0] 2; [1..2] a 5-word table (at word
+  `0x12`; its values are 15, 10, 30, 12, 2, meaning open); [3..5] total DM / PM / SDRAM of both roots; [6] total
+  composites; [`0xa..0xb`] the 2 root records (at word `0x17`); [`0xc..0xd`] an empty 4-word table; [`0xf..0x10`]
+  457 composites, table at word `0x3f`, 7 words each.
+- **Composite header** (7 words): [0], [1] two counts (meaning open: they match no member-kind or class count), [2]
+  member count, [3] member table, [4] port record count (4 words each), [5] port table, [6] 0.
 - **Member record** (20 words, 17,894 in all: 13,594 name one of 179 primitive ids, 127 one of 33 composites, 4,173
   are class 0): [0] index, [1] 2 x connection count plus a flag in bit 0, [2] connection list, [3] 0, [4] kind (0
   normal, 1 empty position, 4 graph input, 8 graph output, 2 root-only), [5] index, [6] class (primitive id,
   composite id or 0), [7] / [8] input count and list, [9] / [10] output count and list, [11] / [12] initial values,
   then the **budget words**: [13] DM, [14] PM, [15] SDRAM words, [16] composites, [17] objects and [18] port records
-  in the subtree, [19] open. The DSP sizes every instance from these words alone ([dsp_core.md](dsp_core.md)).
+  in the subtree, [19] open (0 in 16,470 records, small values in the rest). The DSP sizes every instance from these
+  words alone ([dsp_core.md](dsp_core.md)). Kind 2 occurs in the roots: root `0x600000` has 8 such members, each of
+  class 0 with no inputs and one output.
 - **Budgets belong to the member record, not the class.** For 94 composite member records [13..18] equal the class's
   own sums; 33 are larger "budget records", never smaller. A placeholder member (class `0x6000c9`, `0x600161`,
   `0x600015`) carries the maximum of every class that may load into it.
@@ -94,7 +99,9 @@ flowchart TD
   relocation list, the parameter map, extra path pairs and member initial values, data from word 12. 861 tops are
   composites (the tuner's is a primitive); there are 442 distinct tops, 150 of them shared by several models (one by
   46). Later tree nodes can swap a member's class (437 cases). [counts verified offline; field names from the repo's
-  decoder, inferred]
+  decoder, inferred] The "parameter map" name fits: the operation ids its entries name (for example `0x16`, `0x17`,
+  `0x54`, `0x55`) are DSP registry operations whose bind code registers the tap and tempo listeners
+  ([dsp_messages.md](dsp_messages.md)) [verified offline].
 
 ## How the main program reads them
 
@@ -142,6 +149,11 @@ flowchart TD
   `0x6001c9`), 290 DSP registry records: 202 primitive classes and 88 parameter-map operations, with no spare room in
   the block ([dsp_core.md](dsp_core.md)). The 183 audio classes and 76 operation ids that Entries 5 and 7 use are all
   registered.
+- **Unused registry ids.** [verified offline: computed] 31 registered ids (290 - 183 - 76) are used by neither
+  Entry 5 nor Entry 7, as an audio class or as a parameter-map operation. `0x4E` and `0x4A` are in use: they are
+  parameter-map operations of 215 models and of 1 model. `0x50` is unused. FINDINGS ("DSP program (Entry 2)",
+  unused primitives) counts 20 unused ids and lists `0x4e` and `0x4a` among them; no way of counting (Blob 0 only, with or
+  without the model blobs' nodes, with or without Entry 7, by record shape) gives 20.
 - **Entry 4.** The partition and the ARM's read window are both 1,048,576 bytes; stock leaves 211,980 free. The
   repo's adder keeps the stock file and appends a new string section and model table (the old copies stay as unused
   bytes): one model gives 992,904 bytes (55,672 free), then about 700 bytes per model (30 models leave about 33,800).
@@ -167,22 +179,24 @@ What the repo's `stage_model.py` does, and the rules it has to keep:
 Rules: only append; keep the string offset a multiple of 512 and Entry 4 within 1 MiB; the class's DM / PM / SDRAM
 and its three counts must fit the member record it loads into; the model must be in the option list of the sub-slot
 its block type uses (else -`0x15`); Entry 4's parameter slots, the blob's parameter map and Entry 0's model-table
-counts must agree; Blob 0 must pass the DSP's parser `sw:00178e9e` (give each composite its own member table).
+counts must agree; Blob 0 must pass the DSP's parser `sw:00178e9e` (give each composite its own member table). A
+model that should follow tap tempo uses the tempo-synced parameter-map operations, as stock models do
+([dsp_messages.md](dsp_messages.md)).
 
-**The real limit.** [verified offline: sizes computed; per-model costs inferred] The repo's composite cloning appends a
-fresh copy of the whole composite table for every model, about 3,270 words each, so the 99,124 spare words take about
-29 models. Several models can share one top composite (stock does, up to 46 per composite): NAM variants can reuse one
-composite, and with one shared table copy a model costs about 70 words of Blob 0.
+**The real limit.** [verified offline: computed with the repo's own composite cloning and Blob 0 check, cap
+`0x92946` words]
+- The repo's composite cloning appends a fresh copy of the whole composite table for every model: 3,270 words for
+  the first model, then 3,277, 3,284 and so on, so the 99,124 spare words take 29 models.
+- With one shared copy of the table (3,199 words), each further model costs 71 words of Blob 0: 7 for its table
+  entry and 64 for the donor composite's 3 members and their lists. 29 models then cost 5,258 words, and Blob 0 still
+  passes the parser model.
+- A model that reuses an existing composite (as stock does, up to 46 models per composite), for example a second
+  NAM variant on the same composite, costs no Blob 0 words at all.
 
 ## Open questions
 
-1. Composite header words 0 and 1, Blob 0's 5-word table, member word 19 and member kind 2: a full read of the DSP's
-   root build `sw:0017b3fe` and of `sw:0017bb1a` past the format check.
-2. Who reads Entry 4's state table: a search of Entry 0 for reads at model record +`0x18` / +`0x28`.
-3. The number of registered DSP class ids used by no entry (31 by this count, 20 in FINDINGS): compare the two
-   counting methods.
-4. Whether a shared composite table really costs ~70 words per model: build two NAM variants on one composite and
-   check Blob 0's length and the DSP parser's result.
+1. Composite header words 0 and 1, Blob 0's 5-word table (15, 10, 30, 12, 2), member word 19 and the meaning of
+   member kind 2: a full read of the DSP's root build `sw:0017b3fe` and of `sw:0017bb1a` past the format check.
 
 ## Addresses
 
@@ -191,10 +205,10 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | Address | Name | | What |
 |---|---|---|---|
 | `0x1000ca1c` | dspSlot_createMembers | H | Walks the model's group records; skips a one-option group whose default model has flag m\[4\] != 0; collects (group index, member index, default model) and binds them 12 ... |
-| `0x1000caf8` | dspSlot_instantiate | H | Refuses a model with m\[4\] != 0 (-2); blob = m\[13\]; cache hit -> 0x13, miss with room -> upload + 0x13, else 0x03; slot model = m\[3\]; then createMembers |
+| `0x1000caf8` | dspSlot_instantiate | H | also ctx+0xA4A4 += 1 per class load (load counter; never read) |
 | `0x1000d6c8` | dspMetaSym_getString | H | String by symbol: record at sym*12+8 {offset, CRC, length}; refuses a too-small buffer (-42) |
 | `0x1000d9c8` | dspMgr_loadRootClass | H | Boot calls (0,0) and (1,1) (0x281158d8 / 0x281158e6): model 0 / 1 (HD2_AppDSP0 / 1) instantiated into the root slot |
-| `0x1000e0c0` | dspMgr_loadRootGraph | H | Blob 0 (directory entry 0) sent whole as type 0x18 with sel = dsp + 1 into a new root slot; boot calls it for DSP 0 and 1 (0x281158be / 0x281158ca) |
+| `0x1000e0c0` | dspMgr_loadRootGraph | H | also ctx+0xA4A4 += 1 |
 | `0x1000e200` | dspMgr_init | H | dspRes_init (Entry 5), both contexts, rx tasks prio 0x41; veneer 28156a48 |
 | `0x10010a04` | dspMeta_init | H | Reads Entry 4's 40-byte header from its stream; checks only the magic 0x4023245e; keeps model table/count, group table/count, str_off, CRC, length in 0x28172990. Called ... |
 | `0x10010abc` | dspMeta_getModel | H | 56-byte model record by index (index < model count); seek+read in the 1 MiB window |

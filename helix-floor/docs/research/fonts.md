@@ -40,9 +40,11 @@ flowchart TD
   directly followed by other data in the code segment). For each font it stores the tracking at
   `0x2971b950 + 0x604 * id` and copies up to `0x80` glyph entries (`0x2808b3b4`, which accepts only a type 1 record)
   after it. The RAM tables equal Entry 8's byte for byte; the next object starts at `0x2971d764`.
-- **Glyph pixels.** [verified offline] Entry 9 is read into a 16 MiB RAM window at boot
-  ([pictures.md](pictures.md)). [inferred] Whether every glyph draw is served from that window is not settled: the
-  emulated text runs replaced the storage layer, so they show which item is read, not where its bytes come from.
+- **Glyph pixels.** [verified offline, emulated with the stock stream code] Entry 9 is read into a 16 MiB RAM window
+  at boot ([pictures.md](pictures.md)), and every glyph's pixels are served from that window: no text draw reads a
+  pixel byte from the eMMC. A text draw costs 0 to 2 four-sector item-table reads, when its glyphs' `{length,
+  offset}` pairs lie outside the current 2 KiB table window (for example, font 3 text right after font 0 text: 2;
+  the same text again: 0).
 
 ### The five fonts
 
@@ -67,6 +69,10 @@ flowchart TD
 - [verified offline, emulated] RGB555 little-endian (`R << 10 | G << 5 | B`), rows from the top, width pixels a row,
   no padding, length = width x height x 2. Only two values occur: `0x0000` background and white ink (`0x7fff` in
   fonts 0, 1 and 3, `0xffff` with bit 15 set in fonts 2 and 4). The glyphs are 1-bit: no anti-aliasing, no alpha.
+- **Bit 15 on the screen.** [verified offline] uiDisplay_init sets up the LCD controller (`0x10003360`) with bpp
+  code 4, the LPC43xx 16-bpp 1:5:5:5 mode, in which bit 15 is the controller's intensity bit. [inferred] In NXP's
+  TFT pin mapping that bit drives the lowest of six data bits of all three colours, so a pixel with bit 15 set is at
+  most 1/64 brighter, and only if those lines are wired.
 
 ### Measuring
 
@@ -87,6 +93,10 @@ flowchart TD
     string up to its NUL. Pass exactly the text to draw.
   - Per character: the glyph's `{width, height, item}`, the item opened with `0x2808af14`, a blit at the pen
     position, then the pen advances width + tracking.
+- **Cost.** [verified offline, emulated, instruction counts] Per glyph: one item-table seek and 8-byte read, one
+  pixel seek, one row copy from the RAM window per glyph row, and the blit. That is about 2,250 instructions a glyph
+  in font 0 ("Hello World": 24,800), 2,960 in font 3, 5,040 in font 4 ("The quick brown fox": 95,800) and 5,760 in
+  font 2, plus the 0 to 2 small eMMC reads above. For scale, the 800 x 350 boot splash picture takes about 170,000.
 - **Keyed 0** (the only mode stock uses; label paint is the only stock caller). [verified offline, emulated]
   `0x2808cccc` copies each glyph row into the frame, black included, then ANDs every pixel with the colour packed to
   RGB555 (`0xRRGGBB` becomes `(R >> 3) << 10 | (G >> 3) << 5 | B >> 3`). Result: a black box per glyph cell with the
@@ -98,9 +108,11 @@ flowchart TD
 - **No blending.** [verified offline] AND is exact for 1-bit glyphs; grey glyph pixels would be ANDed bit by bit,
   not mixed. Colour glyphs draw as stored only with colour `0xffffff`.
 - **Truncation is the caller's job.** A label with its own buffer keeps size - 1 characters (`0x2808df40`, emulated:
-  a buffer of 6 keeps 5 characters). [inferred] The inspector drops the last character of a value while its font 0 width exceeds
-  130 px (`0x280ab4ac`), and shortens an IR name in its title with "..." while the font 3 widths exceed 789 px
-  (`0x280abe2c`).
+  a buffer of 6 keeps 5 characters). [verified offline] The inspector's setting view `0x280ab4ac` measures a value
+  text in font 0, using at most its first 17 bytes, and drops the last character while the width exceeds 130 px.
+  The inspector title `0x280abe2c` measures an IR name in font 3 and, while the name's width plus the widths of two
+  other title widgets (`0x280cd2d4`, `0x280cd2c0`) exceed 789 px, ends the name with "..." and shortens it by one
+  character per pass.
 
 ### Widgets
 
@@ -120,6 +132,8 @@ flowchart TD
 - **Layout.** Measure first with `0x2808c4d0`; clear the old box (`0x2808cfd8` fill, `0x2808d170` clear) before
   drawing changed text.
 - **Rules for safe text drawing.** [verified offline, emulated]
+  - Pass a font id that has a loaded table: 0..4 in stock (5 as well once a sixth font is added, see below). The
+    label and draw calls take the id as given.
   - Use printable ASCII `0x20..0x7a` that the font has (font 2: digits and `A`-`D` only). Centred and right-aligned
     text lines up only when every character has a glyph.
   - Break lines with single `\n` characters: one `\n` between lines, no `\r`, no blank lines.
@@ -153,9 +167,18 @@ flowchart TD
   The emulation put the tables at `0x29900000`, which the repo's RAM picture store also uses: pick an area against
   the repo's other SDRAM users ([memory.md](memory.md)). Text typed on the unit or sent by HX Edit stays ASCII, so
   this helps only strings a feature supplies.
-- **A sixth font.** [inferred] It needs a font record (a new name and record, with the name and record tables
-  shifted, or an unused picture record reused), a bigger index array than `0x2808b11c` (relocated, literal at
-  `0x2808b0fc`), the loop end at `0x2808b04c`, and room for one more RAM table (the move above).
+- **A sixth font.** [verified offline, not built] Graphics init does the five name lookups one after another
+  (`0x2808b00a..0x2808b048`), each storing a record index into the array `0x2808b11c` (address held in the literal
+  `0x2808b0fc`), then its table loop runs from the array to array + 0x14 (`0x2808b04c`). So a sixth font needs:
+  - a type 1 font record in Entry 8 (a new record, or an unused picture record turned into one) with its glyph
+    table, as for the 256-glyph patch above; no name is needed;
+  - the index array moved to a free place with room for six words (change the literal `0x2808b0fc`), its word 5
+    filled in advance with the new record index (graphics init writes only words 0..4);
+  - the loop end at `0x2808b04c` raised from 0x14 to 0x18;
+  - room for a sixth RAM table: it would start at `0x2971d764`, where the next object lies, so move the tables as in
+    the 256-glyph patch.
+  The Entry 8 header's font count is not read by the firmware ([pictures.md](pictures.md)), so it needs no change
+  for the code, but should be kept true.
 - **Anti-aliased text** needs a feature blitter that reads the frame and blends; the stock blitters cannot.
 
 ## Hook points
@@ -166,11 +189,9 @@ flowchart TD
 
 ## Open questions
 
-1. Whether the LCD shows `0xffff` (bit 15 set) differently from `0x7fff`. A screenshot or photo of white text in
-   font 4 next to white text in font 3 on a unit.
-2. Whether every glyph draw is served from the 16 MiB RAM window or reads the eMMC. An emulation that keeps the real
-   stream code and counts eMMC reads during a text draw.
-3. The cost of a text draw per glyph (item lookups, stream seeks). The same emulation, timed.
+1. Whether the LCD shows `0xffff` (bit 15 set) differently from `0x7fff`. The difference is at most 1/64 of full
+   brightness and exists only if the intensity data lines are wired (see Glyph format). The board schematic, or a
+   photo of white text in font 4 next to white text in font 3 on a unit, settles it.
 
 ## Addresses
 
@@ -207,6 +228,8 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x2808ee38` | gui_lock | H | mutex 0x28178e6c |
 | `0x2808ee44` | gui_unlock | H |  |
 | `0x280ab4ac` | editInsp_showSetting | H | (view, k, settingId, withName) shows a global setting on knob k: value text on the value label (trimmed to 130 px), long label on the name label; greys per I/O rules |
-| `0x280abe2c` | editInsp_buildTitle | H | (desc, typeInfo) title 1 category name/colour, icon A, title 2 model/favourite/split/IR name (trimmed to 789 px), icons B/C; learn / assign texts |
+| `0x280abe2c` | editInsp_buildTitle | H | for block category 0x0F reads the Index parameter and shows ir_slotName (0x2809b92c, its only caller) as the title, or the empty text if ir_slotUsed is 0 |
+| `0x280cd2c0` | panel_title1_getPos | H | (&xy) |
+| `0x280cd2d4` | panel_title1_getSize | H | (&wh) |
 | `0x28177ae4` | g_blitLineScratch | M | keyed blit's row buffer; next referenced object at 0x28178e6c (5000 B, enough for 800 px) |
 | `0x2971b950` | g_fontTables | H | per font id (stride 0x604): tracking word, then 128 x {width, height, Entry 9 item} (item -1 = none); next object at 0x2971d764 |

@@ -6,8 +6,8 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([dsp_m
 |---|---|---|---|
 | `0x100059e0` | dsp_bootBoth | H | boots both SHARCs from two LDR streams; veneer 28156718 |
 | `0x1000ca1c` | dspSlot_createMembers | H | Walks the model's group records; skips a one-option group whose default model has flag m\[4\] != 0; collects (group index, member index, default model) and binds them 12 ... |
-| `0x1000caf8` | dspSlot_instantiate | H | Refuses a model with m\[4\] != 0 (-2); blob = m\[13\]; cache hit -> 0x13, miss with room -> upload + 0x13, else 0x03; slot model = m\[3\]; then createMembers |
-| `0x1000cc74` | dspMgr_rxThread | H | per-DSP receive loop: kind 0 notification, -2 error, else reply token + listeners at ctx+0x24c |
+| `0x1000caf8` | dspSlot_instantiate | H | also ctx+0xA4A4 += 1 per class load (load counter; never read) |
+| `0x1000cc74` | dspMgr_rxThread | H | token replies also go to listener nodes {token, cb, arg, oneShot, next} at ctx+0x24C (one-shot ones unlinked and freed to the pool ctx+0x228); stock code never adds one |
 | `0x1000ce28` | dspMgr_setParamDirect | H | type 0x05 via slot client vtable +0x18 |
 | `0x1000ceec` | dspMgr_setCork | H | dspCtx_setCork on both contexts (0x28156d28, 0x281611d0); veneer 28156c88; used by appDsp_bulkUpdate 28125fa4 |
 | `0x1000cf10` | dspMgr_isBatching | H | batch depth 0x28171f84 > 0 |
@@ -33,8 +33,9 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([dsp_m
 | `0x1000d9c8` | dspMgr_loadRootClass | H | Boot calls (0,0) and (1,1) (0x281158d8 / 0x281158e6): model 0 / 1 (HD2_AppDSP0 / 1) instantiated into the root slot |
 | `0x1000da38` | dspMgr_setParam | H | queue {slot,param,value} when batching (0x360/DSP) else direct; tag 6 forces flush+direct; wrapper 281167bc |
 | `0x1000defc` | dspMgr_getParamSync | H | token=allocToken; prepareWait(value*); client vt+0x20 = type 0x08 {slot,param} w1=token; tail-calls waitReply |
+| `0x1000dfa0` | dspMgr_sendCmd | H | (dsp<=1 else -4, sub, tagged value): payload = value inline, or by pointer for tags 4/6; length 4 (tags 1,2,3,5,7,8,9), strlen+1 (4), (buf\[0\]+1)*4 (6), else 0; client ... |
 | `0x1000e034` | dspMgr_handshake | H | token, prepareWait(null), type 0x22 {0} w1=token, waitReply; DSP answers 3 words which the ARM discards |
-| `0x1000e0c0` | dspMgr_loadRootGraph | H | Blob 0 (directory entry 0) sent whole as type 0x18 with sel = dsp + 1 into a new root slot; boot calls it for DSP 0 and 1 (0x281158be / 0x281158ca) |
+| `0x1000e0c0` | dspMgr_loadRootGraph | H | also ctx+0xA4A4 += 1 |
 | `0x1000e1ac` | dspMgr_getRootSlot | H | ctx+0x250; wrapper 28116710 |
 | `0x1000e1c8` | dspMgr_connectDsp | H | dsp 0 -> link 0x110, dsp 1 -> 0x210, ctx client = 0x28156D38 + dsp*0xA4A8; flags 0, so the DSP links have no timeouts |
 | `0x1000e200` | dspMgr_init | H | dspRes_init (Entry 5), both contexts, rx tasks prio 0x41; veneer 28156a48 |
@@ -108,7 +109,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([dsp_m
 | `0x1001130c` | dspResCache_reset | H | under cache lock: if valid, type 0x12 for every entry; count=0; sync type 0x10 (token) -> reply {maxEntries, capacityWords}; cache+8=min(maxEntries,0x400) ... |
 | `0x10011428` | dspResCache_lookupLocked | H | takes the cache mutex (left held) and bsearches key; status 0 invalid, 1 miss, 2 hit {key,offset,size} |
 | `0x100114d8` | dspResCache_unlock | H | unlocks cache mutex (pairs with 10011428) |
-| `0x100114e4` | dspResCache_upload | H | free old entry (0x12), compact later entries with 0x27 moves, append if room (count<max, words free), send 0x11 {key,off,size}+blob with port corked |
+| `0x100114e4` | dspResCache_upload | H | only an entry with the same key is freed (then later entries compacted with 0x27); never evicts other keys; full (count or words) -> not cached (caller sends 0x03) |
 | `0x10086280` | os_tcbTable | H | 41 x 0x30: +0 SP, +4 stack top, +8 base (guard 0xdeadbeef), +0xC wait object (-2 sleep), +0x10 id, +0x14 flags (1 used, 2 ready, 4 exited), +0x18/+0x1C prio, +0x20 ... |
 | `0x10088cb4` | os_taskCreate | H | (entry, prio, stack, size, arg) -> id; stack filled with 0xff; task NOT ready until os_taskStart; no free TCB of 40 -> cpsid i; bkpt (veneer 0x28156770) |
 | `0x100891e8` | os_mutexLock | H | recursive {owner TCB, count}; untimed; ISR -> -1; owner busy -> wait (TCB+0xC = mutex); failed wake check spins forever with interrupts on; no priority inheritance ... |
@@ -116,19 +117,28 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([dsp_m
 | `0x10089334` | os_semWait | H | count>0 -> count-1; else wait untimed; ISR -> -1; failed wake check -> cpsid i; bkpt (veneers 0x28156aa0, thunk 0x10089180 / 0x281567c0) |
 | `0x10089390` | os_semPost | H | wakes the first (highest-prio) waiter without counting, else count+1 capped at max; ISR-safe (veneers 0x281568f0, thunk 0x10089184 / 0x281568a8) |
 | `0x10089404` | os_condWait | H | (cond, mutex): caller must own mutex; saves its count, releases (hands to a waiter), waits untimed, retakes, restores count; ISR -> -1 (veneer 0x281567f8) |
+| `0x28093f70` | appBgModelCache_isDone | H | returns done byte 0x2818f838 |
+| `0x28093f9c` | appBgModelCache_start | H | from app_init: registers 0x28093f08 as a class-3 tick listener (object 0x2818f83c), index 0, done 0 |
+| `0x28093fdc` | appBgModelCache_setPaused | H | byte 0x2818f839; set / cleared by editor 0x56 |
+| `0x28095640` | gsStrings_autoImpedance | H | setting 0x7F value strings: 0 "First Block", 1 "First Enabled" (string fn in appGlobalParamStringsTrio.c) |
 | `0x280e01d4` | modelInfo_get | H | Table 2 lookup (44-byte rows) |
 | `0x28104584` | editBuffer_write | H | editor 0x15 body: events 0x1003 / 0x1103 / 0x1203 around 0x28106acc |
 | `0x28106acc` | editBuffer_applyLocked | H | dsp_model_lock around 0x28106a24 |
 | `0x2810a928` | msgStreamPort_write | H | port vt\[1\]: copies into the tx ring (port+0x50); when the ring is full it sets the push length, schedules the tx job and waits on port+0x10 with no timeout; port state ... |
 | `0x2810aa54` | msgStreamPort_read | H | port vt\[0\]: copies out of the rx ring (port+0x30); waits on port+0xC with no timeout while the stream is open and the ring is empty |
+| `0x2810abd4` | msgStreamPort_txJob | H | TaskManager job: header {flags<<24 / seq<<8, ack}; DATA when queued, control flags from +0x1c3; reloads heartbeat countdown on each send |
 | `0x2810b058` | msgStreamPort_flush | H | port vt\[3\]: arg 0 = schedule the tx job if data is queued (non-blocking); arg != 0 = also wait on port+0x10 until the tx ring is empty |
+| `0x2810b24c` | msgStreamPort_rxHandler | H | port callback: event 4 = 200 ms tick (heartbeat countdown +0x1cc, rx timeout +0x1d8 -> state -0x1c); event 0 = packet (SYN/FIN/DATA/WIN/HB, seq must be +1) |
 | `0x2810bca0` | msgStreamPort_setSendEnable | H | (port, on): on=0 clears +0x1C6 bit 1 (cork); on=1 sets it and schedules the tx job if data is queued |
 | `0x2810be38` | msgStreamPort_vtable | H | {read 2810aa55, write 2810a929, 2810ab8d, flush 2810b059} |
+| `0x2811414c` | fwUpdate_selectTable | H | cmd 5 accept reply body after {1}: {0x1000, 4, {1,1,10000}, {2,1,10000}, {3,1,5000}, {4,2,1}}; never read by the firmware |
+| `0x28114184` | fwUpdate_infoTable | H | cmd 3 reply body: {partition count (written at run time), 3, 1, 0, 2, 0, 3, 1, 0}; never read by the firmware |
 | `0x28114cac` | dspMetaSym_open | H | str_off must be a multiple of 512 (else -4, boot failure); opens the string stream at sector 0x890d + str_off/512 with a 32-sector window at 0x2981e5d4. (arm_export ... |
 | `0x28116710` | appDspIf_getRootSlot | H | -> 1000e1ac |
 | `0x28116718` | appDspIf_findChild | H | -> 1000cfe8 |
 | `0x28116734` | appDspIf_getParamInfo | H | -> 1000d0f4 |
 | `0x28116768` | appDspIf_findParam | H | -> 1000d494 |
+| `0x281167a4` | appDspIf_preloadClass | H | veneer 0x28156708 -> 0x1000d81c (drops the first argument) |
 | `0x281167ac` | appDspIf_loadClass | H | -> 1000d78c |
 | `0x281167b4` | appDspIf_bindPosition | H | veneer -> 1000d904 |
 | `0x281167bc` | appDspIf_setParam | H | -> 1000da38 |
@@ -137,15 +147,29 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([dsp_m
 | `0x281167f4` | appDspIf_unsubscribeOne | H | veneer to 1000d788 (callers: HelixCoreMetering 2814c1a8..2814dcaa) |
 | `0x28116804` | appDspIf_getSymbolString | H | -> 1000d6c8 |
 | `0x2811681c` | appDspIf_stubZero | H | writes 0 |
+| `0x2811684c` | appDspIf_getParamRecord | H | veneer 0x28156740 -> 0x10010da8 (drops the first argument) |
 | `0x2811689c` | appDspFlow_bindRow | H | binds 8 routing children + disable params of one row |
 | `0x28116af8` | appDspFlow_releaseBlock | H | flush port if not corked; unregister element (2811d4c4); for IR/cab-unit btypes 0x13-15,0x1f-21 load HD2_AppNullModelMono/Stereo into each model sub-slot (2811fe78) ... |
 | `0x28116ddc` | appDspFlow_deleteBlock | H | disable its position, reset tempo-sync fields, detach, releaseBlock |
 | `0x28116eb8` | appDspFlow_attachToPosition | H | (flow,rec,row,pos): disable old position (disable*.n=1), bind new position via 0x23, enable it (disable*.n=0), rec+0x9f0=entry |
+| `0x28117338` | appDspFlow_shiftRowRight | H | (appDsp, flow, srcRow, dstRow, srcLast, dstLast, n): moves n bound positions one place up from the end; target index must be < 8 (else -3) \[fork\] |
+| `0x281175f0` | appDspFlow_shiftRowLeftByOne | H | (appDsp, flow, srcRow, dstRow, n): positions 1..n of srcRow -> 0..n-1 of dstRow (disable, 0x23, enable) \[fork\] |
+| `0x28117868` | appDspFlow_swapBlocks | H | disable both positions, cross 0x23 binds, sub 0x0F up, reload both blocks (0x28116b64), sub 0x0F down, enable both \[fork\] |
+| `0x28117b2c` | appDspFlow_allocFxRecord | H | btypes 0x10/0x11/0x12/0x21: first free of 13,14,15; all used -> first of 13,14,15 holding a small-capable btype (1..0xF, 0x13-0x15, 0x17, 0x18, 0x1F, 0x20) is moved to ... |
+| `0x28118440` | appDspFlow_clearAll | H | (appDsp, flow, releaseLooper): remove every in-use record (0x28120464), the looper only if releaseLooper and it holds 0x16; 0x2811829c; sizes 0/8/0; flow+1 = 0 |
+| `0x281188ec` | appDspFlow_insertBlock | H | (appDsp, flow, row, pos, desc, &rec): looper -> looper record, else allocator; loadBlock; occupied position -> release, -0x13; 0x23 bind, row entry, rec+0x24 bit 1 ... |
+| `0x28118dcc` | appDspFlow_setOutputSelect | H | (appDsp, flow, i, v<=12): flow+0x2CD + i*0x150 = v, root outputSelect.i \[fork\] |
+| `0x28118f2c` | appDspFlow_removeSplit | H | all path-A blocks onto upper (sizes 0/8/0), splitToLower / joinToLower = 0 if set, DSP 1 also 0x28118eb8, state 0 \[fork\] |
 | `0x28119378` | appDspFlow_removeFromPath | H | finds the record's row; deletes it (28116ddc); if it was the last block on the lower row also 28118f2c; looper type 0x16 special-cased (uncork/recork or batch end/begin) |
-| `0x2811964c` | appDspFlow_firstBlockImpedance | H | scans positions in path order, returns rec+0x48 of the first block (setting 0x7f selects which), default 8 |
+| `0x281195e4` | appDspFlow_setSplitToLower | H | cache flow+0x69C; sends root splitToLower (+0xAE8 id) only on change \[fork\] |
+| `0x28119618` | appDspFlow_setJoinToLower | H | cache flow+0x7F4; sends root joinToLower (+0xAEC id) only on change \[fork\] |
+| `0x2811964c` | appDspFlow_firstBlockImpedance | H | (appDsp, flow, &idx): first non-empty row in the order pre, upper, lower, post (bound flag bit 2); scans that row only (pre/upper/post up to their sizes, lower 8) ... |
 | `0x28119af8` | appDspFlow_rootMute | H | nesting counter +0xA8C clamped at 0 on unmute; incremented before the send, so a failed send leaves it +1 |
 | `0x28119bbc` | appDspFlow_rootMuteWait | H | same as 28119af8 plus 11 ms wait on first mute |
 | `0x28119ca4` | appDspFlow_initDsp | H | builds the DspFlow struct (0xb424) for one DSP; n fx = param 5 |
+| `0x2811a3f4` | appDspFlow_editJoin | H | join twin of 0x2811aa04: post row, joinToLower, outputSelect.1; restore 4->3, 2->1; remove 1->2, else 4 \[fork\] |
+| `0x2811aa04` | appDspFlow_editSplit | H | op 0/1 split one column earlier/later; op 2 restore (3->1, 4->2; splitToLower 1, inputSelect.1 0); op 3 remove (pre merged into upper, splitToLower 0, inputSelect.1 = ... |
+| `0x2811af58` | appDspFlow_moveBlock | H | (appDsp, pos{dsp,row,idx}, flow, rec, op): op 0/1 one column earlier/later (swap if occupied; spill pre<->upper<->post with size fix-ups, needs split/join per flow ... |
 | `0x2811c808` | appDspFlow_countBlockTypes | H | +0xa90 cab units (0x13/0x1f/0x21 +1, 0x14/0x15/0x20 +2), +0xa94 legacy cabs (0xf +1, 0x10 +2, 0x12 +1), +0xa98 amps (0x11/0x12/0x21), +0xa9c loopers, +0xaa0 poly-pitch ... |
 | `0x2811ce6c` | appDspFlow_sumCost | H | unchanged |
 | `0x2811d024` | appDsp_muteRoot | H | one DSP's root mute (28119af8) plus 11 ms wait on a first mute; no-op when 28093018 is set |
@@ -156,18 +180,30 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([dsp_m
 | `0x2811d67c` | appDsp_lock | H | non-recursive busy flag (*(appDsp+4)+0x1C, also checks +0x20) with an untimed condition wait; all 12 callers unlock on every path |
 | `0x2811d7dc` | appDspFlow_recount | H |  |
 | `0x2811d8d4` | appDsp_checkTypeLimits | H | replace-aware: amps<=2, legacy cab units<=2, cab units<=2 per DSP; looper <=1 over both DSPs; returns/FX loops exclusive I/O masks |
-| `0x2811de44` | appDsp_checkCostFits | H | also reached on preset load (static path via 28144f50 -> 28143c40 -> 28143b30 -> 28120fbc -> 28125c80) |
+| `0x2811de44` | appDsp_checkCostFits | H | (appDsp, flow, replaced record or 0, desc, &fits): fits = flow+0xA88 + cost(desc) - replaced+0x44 <= 9000 (0x28135070); emulated 7884+1200 -> 0, 7884+35 -> 1 |
 | `0x2811ee40` | appDsp_getParam | H | cached values |
-| `0x2811f078` | appDsp_setBlockBypass | H |  |
-| `0x2811f2cc` | appDsp_loadBlock | H | harness/model load per btype, cost |
-| `0x2811fe78` | appDsp_nullCabIrModels | H | btypes 0x13..0x15/0x1f..0x21: load null model (sym 0xea mono / 0x9ac stereo) into 1 or 2 model sub-slots (mask 0x30005) |
+| `0x2811f078` | appDsp_setElementEnabled | H | (appDsp, element, on): element +0x20 bit 0 = on; sends the DSP bypass parameter as !on |
+| `0x2811f2cc` | appDsp_loadBlock | H | record +0x24 bit 2 = stereo harness chosen: fx btypes 1..0xE / 0x17..0x1E whose model is in the stereo harness list (0x28124584), btype 0x15, btype 0x20 |
+| `0x2811fe78` | appDsp_nullCabIrModels | H | uses record +0x24 bit 2 to pick the stereo null model 0x9AC instead of the mono 0xEA |
+| `0x2811ff2c` | appDsp_replaceBlock | H | (appDsp, elem, desc, keep): type limits (replace-aware) but NO cost check, root mute, reload in place, amp list update (0x28125040 / 0x281250d4); emulated 9049 reached ... |
 | `0x28120464` | appDsp_removeBlockElement | H | element -> fx record; 281187bc, 28119378 (remove from path), dsp_state_refresh, 281250d4, Auto impedance 28124e24 |
 | `0x28120564` | appDsp_removeBlockLocked | H | appDsp_lock, root mute of that DSP, 28120464, unmute, unlock, then the amp-list update 28125920 |
 | `0x28120b24` | appDsp_setParam | H | batch begin, set, batch end |
 | `0x28120ea4` | appDsp_setParamLocked | H |  |
+| `0x28120fbc` | appDsp_applyBlockChange | H | (appDsp, req, withParams): kind 1 block: existing element at {dsp,row,pos} (0x28124d90) -> replace 0x2811ff2c (looper 0x281198e8), none -> add 0x28125c80; then params ... |
+| `0x281228b8` | param_displayTypeCode | H | parameter displayType symbol -> UI code (e.g. dynamicList 0x2C0 -> 0xC, 0x28 -> 1, 0x1F -> 2, 0xE3 -> 3) |
+| `0x28124464` | appDsp_initStereoModelList | H | once: copies HD2_AppFxHarnessStereo's modelSlot (0x914) options (max 250) as {model index, name symbol} to 0x282c61d8, count 0x282c69ac; called from appDsp_init and ... |
+| `0x28124584` | appDsp_isStereoFxModel | H | symbol in the list at 0x282c61d8 -> 1 |
+| `0x28124d90` | appDsp_findElementAt | H | (appDsp, {dsp,row}, pos) -> element index of the record at that row position or -1 (via 0x281188a8: rows 0 pre, 1 upper, 2 lower, 3 post) |
+| `0x28124e24` | appDsp_updateAutoImpedance | H | only when global setting 0x1E == 0 and not busy (app_28093018); 0x2811964c per DSP, DSP 0 first, stops at the first hit; if the result differs from the applied value ... |
 | `0x281252ac` | appDsp_init | H | 13 fx slots per DSP (mov.w sb,#0xd at 28125342) |
 | `0x281259d8` | appDsp_getCostTotal | H | flow + dsp*0xB424 + 0xA88; dsp >= count -> -3 |
+| `0x28125a2c` | appDsp_canPlace | H | (appDsp, dsp, replaced element or -1, desc, &ok): type limits then 0x2811de44 with the replaced block's cost; only caller coreInt_canPlaceDesc 0x2813ec30 (model set / ... |
+| `0x28125af4` | appDsp_sendTempoBracket | H | (appDsp, dsp, on): sub 0x10 {int on}; on = 1 is sent only when setting 0x41 reads 1; on = 0 always; under the appDsp lock |
+| `0x28125b88` | appDsp_sendSub11 | H | sub 0x11 {int 0} under the appDsp lock |
 | `0x28125be4` | appDsp_sendMute | H | sub 0x0F refcount per DSP (flow+0x1687A); sends under appDsp_lock; always returns 0 |
+| `0x28125c80` | appDsp_addBlock | H | (appDsp, req{dsp,row,pos}, desc, &elem): type limits (fail: -0x20 looper, else -0x13), cost check 0x2811de44 (fail -0x13), root mute 0x2811d024 + sub 0x0F, insertBlock ... |
+| `0x28125ea8` | appDsp_sendSub12 | H | sub 0x12 {int (arg == 0)} under the appDsp lock |
 | `0x28125f88` | appDsp_batchBegin | H |  |
 | `0x28125f90` | appDsp_batchEnd | H |  |
 | `0x28125fa4` | appDsp_bulkUpdate | H | begin's early returns after setHold(1) leave both ports corked, roots muted and sub 0x0F raised; the caller 280fdeb4 ignores begin's result and always runs end, which ... |
@@ -187,12 +223,13 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([dsp_m
 | `0x2813e38c` | helixCore_encodePosition | H |  |
 | `0x2813ebb4` | helixCoreInt_getElementIndex | H |  |
 | `0x2813eff0` | coreInt_buildCabIr | H | (core, desc, modelSel, addr, muteRoots): reads the 4 cab params, synthesizes a 0x400-sample IR (0x281552dc) into core+0x3298 {n=0x400, samples}, sends it as a tag-6 ... |
-| `0x2813f3f4` | coreInt_setParam | H | (core, addr, query, value5): appDsp_setParamLocked(element, model B when query\[0\]==-3 on a block, paramIdx, kind==0 = model param); IR blocks (category 15) param 0 / ... |
+| `0x2813f3f4` | helixCoreInt_setBlockParam | H | query sel -3 on a dual-block element (type 6) = second model's parameter; -2 = first model |
 | `0x28144f50` | coreInt_applyPositionRecord | H | (core, elemRef, rec 0x122): applies one preset-format position record: type 8 none; 0/1 input/output source/dest (0x28141758 / 0x281418e0) + params; 2/3 split/join ... |
+| `0x281470a8` | helixCoreExt_preloadSweep | H | (core, index): preloads entry `index` of each of the three model tables (0x28134dc8 / 0x28134ddc / 0x28134d78) into every DSP; -0x29 once the index is past all three |
 | `0x28148154` | core_sendTempoBracket | H | (handle, on): ready check, core lock, appDsp_sendTempoBracket (sub 0x10) to DSP 0 then 1. Existing name tap_tempo_pitch_bracket; callers snapshot recall, ctrl_apply ... |
 | `0x281481d0` | core_sendTapEvent | H | (handle): ready check, core lock, appDsp_sendSub11 (sub 0x11) to DSP 0 then 1; only caller tapTempo_onTap 0x280dd7c8 (confirms verify/dspflow M -> H for the body) |
 | `0x2814a620` | core_sendSub12BothDsps | H | (handle, v): appDsp_sendSub12 to DSP 0 then 1; NO ready check and NO core lock; caller preset rebuild 0x28106fe8 (0 before, 1 after per verify/dspflow) |
 | `0x2814bf28` | meter_onValue2 | H | second meter callback (registered by 2814d634); takes dsp_model_lock around 2813bd94 |
 | `0x2814f3b0` | appGlobal_setInputImpedance | H | 0 Auto (recompute), 1..8 -> ui_setOutput(0x39, 8-v); names Auto/10k/22k/32k/70k/90k/136k/230k/1M at 0x28099c.. |
-| `0x28171f84` | g_dspBatchDepth | H | batch depth word (dspMgr_batchBegin 1000cf24 increments it) |
+| `0x28171f84` | dspMgr_batchDepth | H | dspMgr batch nesting (0 idle); stays 1 after a missed bulk end |
 | `0x284e5758` | helixCore_ptr | H | holds the HelixCore core pointer; 0x284e03c0 on this image |

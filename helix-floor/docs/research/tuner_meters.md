@@ -9,9 +9,10 @@ different thing and is not covered here.
 
 ```mermaid
 flowchart LR
-    dt["DSP tuner output"] --> tp["tuner_onPitch 0x28126180"]
+    dt["DSP tuner output"] --> tp["tuner_onValue 0x28126180"]
     tp --> to["tuner object core+0x42e0<br/>+0x14 note, +0x18 deviation"]
-    tp -->|"on change"| cb["callback +0x210<br/>(the overlay's, or a feature's)"]
+    tp -->|"on change"| cb["0x2813c10c<br/>notice 0x1b0a, callback core+0x44f8"]
+    ov["tuner overlay tick 0x2807f104<br/>every 5th tick"] -->|"0x2813b048"| to
     dm["DSP meter outputs"] --> mv["meter_onValue 0x2814bd60"]
     mv --> mr["meter records<br/>core+0x44fc inputs, core+0x47bc outputs"]
     mv -->|"change 0x280c"| ui["core listener core+0x42cc<br/>(the UI)"]
@@ -24,28 +25,49 @@ flowchart LR
 - **The object.** [verified offline] 0x218 bytes at HelixCore core+0x42e0; a pointer to it is kept at `0x282c69b4`.
   `0x281266ec` builds it at init: it finds the DSP tuner element (child 0xfe3), subscribes to its output with the
   callback `0x28126180`, looks up its DSP parameters (ids kept at +0x20 / +0x48 / +0x70 / +0x98) and seeds defaults.
-- **Reading it.** [verified offline] **+0x14 the nearest MIDI note** (0x80 = no pitch); **+0x18 the deviation in
-  0.1 cent**, signed. The callback gets a float note number x: note = x rounded to the nearest whole number,
-  deviation = (x - note) x 1000, both truncated. The units were confirmed by emulating the firmware's soft-double
-  helpers (`0x10001558` multiply, `0x100011ec` add, `0x100014a8` float to double, `0x10001a8c` double to int). When
-  the value changes it calls the change callback at +0x210 with the context at +0x214.
-- **Seen on a unit.** [verified on a unit, 2026-12-01, read-only memory reads] With the tuner closed the object (pointer `0x282c69b4` = core + 0x42e0) held note
-  0x80 and deviation 0, as above.
-- **Per-string offsets.** [verified offline] When +0xc8 is set, six offsets (whole cents, at +0xf0 + 0x28*s) are
-  subtracted, the string chosen by note band (38-43-48-53-57-62-67). Setters: `0x2813b134` offsets on (+0xc4/+0xc8),
-  `0x2813b1bc(preset, s, cents)` one string. `0x2813b0ac` sets the float at +0x98 [inferred: the reference pitch].
+- **Reading it.** [verified offline, emulated] **+0x14 the nearest MIDI note** (0x80 = no pitch); **+0x18 the
+  deviation in 0.1 cent**, signed. The callback `0x28126180` gets a float MIDI note number x (E2 = 40):
+  - x below 0: note 0x80, deviation 0;
+  - otherwise note = trunc(x + 0.5) and deviation = trunc((x - note) x 1000), rounded toward zero (44.9 gives note
+    45, deviation -99); x of 127.5 or more gives 128 = 0x80.
+  - With the per-string offsets on, x is first lowered by the string's offset / 100 (below).
+  - It calls the change callback at +0x210 (context +0x214) only when the note or the deviation changed.
+  The whole callback was emulated with the firmware's own soft-double helpers (`0x10001558` multiply, `0x100011ec`
+  add, `0x100014a8` float to double, `0x10001a8c` double to int).
+- **The change callback.** [verified offline] +0x210 is the core-internal `0x2813c10c`: it reads both fields with
+  `0x28126a20(tuner, &note, &dev)` (under the tuner's mutex), calls the callback stored by `0x2813afbc` at
+  core+0x44f8, and posts notice 0x1b0a {+8 note, +0xc deviation} to listener slot 10.
+- **Seen on a unit.** [verified on a unit, 2026-12-01, read-only memory reads] With the tuner closed the object
+  (pointer `0x282c69b4` = core + 0x42e0) held note 0x80 and deviation 0, as above.
+- **Per-string offsets.** [verified offline, emulated] When +0xc8 is set, six offsets (whole cents, at +0xf0 +
+  0x28*s) are subtracted, the string chosen by note band: [38, 43) string 6, then 43, 48, 53, 57, up to [62, 67)
+  string 1; outside 38..67 no offset. Setters: `0x2813b134` offsets on (+0xc4/+0xc8), `0x2813b1bc(preset, s, cents)`
+  one string.
 - **Enabling.** [verified offline] The fields update **only while the tuner is enabled**:
   `helixCore_tunerEnable 0x2813afbc(preset, on, cb)` takes the core lock, stores `cb` at core+0x44f8 (one callback
   only), sets the DSP's tuner-on parameter (`0x281263a8`) and notifies (`0x2813bb9c`).
 - **The tuner overlay.** [verified offline] `0x280dfc70` shows and hides the tuner screen. On show it paints, reads
   setting 100, registers its listeners, sets the I/O meter mode (`0x281474e0` / `0x28147590`), turns the I/O meters
-  off (`0x2814e028`) and enables the tuner with its own callback `0x280dee98`. On hide it reverses this and turns the
-  meters back on (`0x2814d634`, `0x2814ce3c`). The tuner settings page `0x280dea64` pushes mode, reference, offsets
-  on and the six string offsets to HelixCore (`0x2813b2d8`, `0x2813b0ac`, `0x2813b134`, `0x2813b1bc` six times,
-  `0x2813b250`).
+  off (`0x2814e028`) and enables the tuner with its own callback `0x280dee98`, which does nothing (returns 0). The
+  overlay reads the tuner by polling: its tick listener `0x2807f104` calls `helixCore_getTunerReading 0x2813b048
+  (preset, &note, &dev)` (under the DSP model lock) every 5th tick, shows notes below 15 as no pitch, and asks for a
+  redraw. On hide it reverses this and turns the meters back on (`0x2814d634`, `0x2814ce3c`).
+- **Tuner settings.** [verified offline] The tuner settings page `0x280dea64` loads them with `0x2807edb4` (values out
+  of range reset to defaults) and pushes each to HelixCore with `0x2807f058`:
+  - 85 Output (Mute, Multi, 1/4 inch, XLR, Send 1/2, Send 3/4, Digital, USB 1/2, 3/4, 5/6): `0x2813b2d8`, DSP
+    parameter at +0x48, notice 0x1e0b.
+  - 86 Reference, 425..455 Hz (default 440): `0x2813b0ac` with the value as a float, DSP parameter at +0x98
+    (`0x28126400`), notice 0x200b.
+  - 87 Offsets on / off: `0x2813b134`; 88..93 Offset String 1..6, -25..+25 cents: `0x2813b1bc` (String 1 is tuner
+    string index 5).
+  - 100 Type (Fine, Coarse, Strobe): display only, not sent to the DSP.
+  - 101 Input (Multi, Guitar, Aux, Variax, Variax Mags, Mic, Return 1..4, Return 1/2, 3/4, S/PDIF, USB 3/4, 5/6,
+    7/8): the value + 1 goes to `0x2813b250`, DSP parameter at +0x20 (the tuner's input select, 0x105a), notice
+    0x1c0b.
+  - 133 Trails: Off also mutes each DSP's output (`0x28147590`); On mutes only the root.
 - **Other ways in.** [verified offline] MIDI CC 68 toggles the tuner (midi.md); footswitch function type 1 is
-  tap/tuner (footswitches.md). [verified on a unit] The tuner mutes the outputs (FINDINGS 2026-11-07: no meter frame
-  could be read while tuning).
+  tap/tuner, opened by holding the switch (footswitches.md). [verified on a unit] The tuner mutes the outputs
+  (FINDINGS 2026-11-07: no meter frame could be read while tuning).
 
 ### I/O level meters
 
@@ -55,31 +77,39 @@ flowchart LR
 - **Updates.** [verified offline] `0x2814bd60` receives the DSP values: output id 1 or 3 goes to +0x5c, id 2 to
   +0xa8, and only a move larger than 1e-5 is stored. It then builds a 0xa4-byte change record (`0x2813bbd8`: type
   0x280c, kind, output id, level, and a "present" flag = level > -1.0) and calls the core listener at core+0x42cc.
-- **The level unit is dB.** [verified on a unit, 2026-12-01, read-only memory reads] Input 0 read -81.7 (an idle input), output 0 -89.6 / -90.0 at +0x5c / +0xa8,
-  unused paths -120 (the floor); the word at +0xc read -60.0 in every record.
+- **The level unit is dB.** [verified on a unit, 2026-12-01, read-only memory reads] Input 0 read -81.7 (an idle
+  input), output 0 -89.6 / -90.0 at +0x5c / +0xa8, unused paths -120 (the floor); the word at +0xc read -60.0 in
+  every record.
 - **Enabling.** [verified offline] `0x2814c1a8(preset, position, on)` subscribes or unsubscribes one position's
   meters (callback `0x2814bd60`). `0x2814ce3c(core, path, on)` does a whole path: its input and output positions
   (table `0x2814e854`: {0, 9, 10, 19} and {20, 29, 30, 39}) and its split/merge, per the path's topology
   (`0x28146fc4`). `0x2814da30` unsubscribes every I/O meter; `0x2814e028` is the same with the core lock.
-- **All off on preset load.** [verified offline] `preset_load 0x28104484` turns every meter off before it loads; the
-  tuner overlay does too.
+  `0x2814d634(core, on)` subscribes or unsubscribes four fixed meter records at core+0x4b81 (stride 0x60, two
+  subscriptions each) and per-DSP sets through `0x2814d498` / `0x2814d564` [inferred: send / return meters].
+- **Off and on around a preset load.** [verified offline] `preset_load 0x28104484` turns every meter off before it
+  loads; the tuner overlay does too while it is shown. HelixCore turns them back on: `helixCore_loadDspFromPreset
+  0x28137f30` ends with `0x2813b43c`, which calls `meter_enablePath(core, dsp, 1)` and `0x2814d634(core, 1)` and
+  posts slot 2 code 0x0402. Clearing a DSP (`0x2813b3dc`) and DSP flow changes from a block move or delete
+  (`0x2813b5f0`) do the same.
 
 ## Hook points
 
-- **A tuner readout elsewhere** (a scribble strip, a custom view): enable the tuner with a feature callback,
-  `0x2813afbc(preset, 1, cb)`, and read +0x14 / +0x18 of `*(0x282c69b4)`. The core keeps one callback, so this
-  replaces the overlay's `0x280dee98`; restore it (or disable) when done. While the stock overlay is shown, the
-  fields are already live and can simply be read. [verified offline]
-- **An always-visible level meter**: enable a path's meters with `0x2814ce3c(core, path, 1)` and read the floats at
-  +0x5c / +0xa8 of the records. Re-enable after every preset load, which turns them all off; the tuner overlay also
-  turns them off while it is shown. [verified offline]
+- **A tuner readout elsewhere** (a scribble strip, a custom view): enable the tuner with `0x2813afbc(preset, 1, cb)`
+  and either take the change callback (called through `0x2813c10c` on every change) or poll
+  `0x2813b048(preset, &note, &dev)` from a tick listener as the overlay does. The core keeps one callback, so a
+  feature callback replaces the overlay's (which does nothing); disable the tuner when done. While the stock overlay
+  is shown, the fields are already live and can simply be read at +0x14 / +0x18 of `*(0x282c69b4)`. [verified
+  offline]
+- **An always-visible level meter**: read the floats at +0x5c / +0xa8 of the records. The stock path meters
+  ({0, 9, 10, 19}, {20, 29, 30, 39}) come back on after every preset load by themselves; a feature only needs to
+  re-enable meters it subscribed on other positions (`0x2814c1a8`), after each load. The tuner overlay turns all
+  meters off while it is shown. [verified offline]
 
 ## Open questions
 
-- **Who turns the meters back on after a preset load.** Settle with a static read of the callers of `0x2814c1a8` /
-  `0x2814ce3c`.
-- **Setting 100 and the two unnamed tuner setters** `0x2813b2d8` / `0x2813b250` (mode and one more). Settle with a
-  static read, then the tuner settings page on a unit.
+- **What the four fixed meter records of `0x2814d634` measure** (core+0x4b81, stride 0x60; [inferred] the send /
+  return meters). Settle with a static read of the DSP output ids they subscribe to, or a read-only look at the
+  records' levels on a unit while signal goes through a send / return.
 
 ## Addresses
 
@@ -91,25 +121,37 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x100014a8` | __aeabi_f2d | H | float -> double |
 | `0x10001558` | __aeabi_dmul | H | (see the note) |
 | `0x10001a8c` | __aeabi_d2iz | H | double -> int, truncating |
+| `0x2807edb4` | tunerInsp_loadSetting | H | (view, item 0..11): reads settings 85..93, 100, 101, 133 into view +0x40+4*item, resetting out-of-range values to defaults |
+| `0x2807f058` | tunerInsp_pushItem | H | (view, item): pushes one tuner setting to HelixCore (Output, Reference, Offsets, string offsets, Input) |
+| `0x2807f104` | tunerView_onTick | H | class-3 tick listener of the tuner overlay: every 5th tick reads 0x2813b048, note < 15 -> 0x80, sets redraw bit and posts app work |
 | `0x280dea64` | tunerInspView_show | H | Tuner settings page: pushes mode, reference, offsets on and six string offsets to HelixCore (0x2813b2d8, 0x2813b0ac, 0x2813b134, 0x2813b1bc x6, 0x2813b250) |
+| `0x280dee98` | tunerView_tunerCb | H | the overlay's tunerEnable callback: returns 0, does nothing |
 | `0x280dfc70` | tunerView_showHide | H | Tuner overlay show/hide: on show paints the overlay, reads setting 100, registers listeners, sets I/O meter mode (0x281474e0/0x28147590), disables meters 0x2814e028 and ... |
 | `0x28104484` | preset_load | H | (setlist, preset): meters off, event 0x0501, Spillover flips the live DSP, profiler, 0x28106e50, event 0x0601 or 0x0701 (0x0701 only when the Globals write of 0x1c/0x1d ... |
-| `0x28126180` | tuner_onValue | H | tuner subscription callback; uses its own mutex (param), not the model lock |
+| `0x28126180` | tuner_onValue | H | DSP tuner output callback (rec, tuner obj): x = float MIDI note at rec+0xc; x<0 -> note 0x80 / dev 0; else (offsets on: x -= cents/100 in string bands 38-43..62-67) note ... |
 | `0x281266ec` | tuner_init | H | Tuner object (0x218 B, at HelixCore core+0x42e0, global 0x282c69b4): finds DSP child 0xfe3, subscribes its output with cb 0x28126180, looks up params ... |
+| `0x28126a20` | tuner_getReading | H | (tuner, &note, &dev) under the tuner mutex; -3 when tuner is null |
+| `0x28137f30` | helixCore_loadDspFromPreset | H | (see the note) |
 | `0x2813afbc` | helixCore_tunerEnable | H | (preset, on, cb): core lock; 0x2813de54 stores cb at core+0x44f8 and sets the tuner-on param via 0x281263a8; then 0x2813bb9c |
-| `0x2813b0ac` | helixCore_tunerSetReference | M | -> 0x28126400 float param at +0x98 (called with the reference value from the tuner settings view) |
+| `0x2813b048` | helixCore_getTunerReading | H | (preset, &note, &dev) under dsp_model_lock (0x2813de84 -> 0x28126a20); used by the tuner overlay tick 0x2807f104 |
+| `0x2813b0ac` | helixCore_tunerSetReference | H | (h, float Hz 425..455 from setting 86) -> float DSP param at +0x98 (0x28126400), notice 0x200b |
 | `0x2813b134` | helixCore_tunerSetOffsetsOn | H | -> 0x28126454 sets +0xc4/+0xc8 |
 | `0x2813b1bc` | helixCore_tunerSetStringOffset | H | (preset, string 0..5, cents) -> 0x28126474 |
-| `0x2813b250` | helixCore_tunerSetParam105a | M | (h, byte): 0x2813df24 sets tuner DSP param 0x105a (handle tuner+0x20, int) and posts 0x1c0b; caller tunerInspView_show item 11, 0x2807f058. Gap: which tuner setting ... |
-| `0x2813b2d8` | helixCore_tunerSetMode | M | (h, byte): 0x2813df4c sets tuner DSP param 0x105b (handle tuner+0x48) and posts 0x1e0b; tunerInspView_show item 1 (named mode by verify/gaps) |
+| `0x2813b250` | helixCore_tunerSetInput | H | (h, setting 101 + 1: 1 Multi .. 16 USB 7/8) -> tuner DSP param at +0x20, notice 0x1c0b |
+| `0x2813b2d8` | helixCore_tunerSetOutput | H | (h, byte 0..9 = setting 85 Output: Mute, Multi, 1/4 inch, XLR, Send 1/2, Send 3/4, Digital, USB 1/2, 3/4, 5/6) -> tuner DSP param at +0x48, notice 0x1e0b |
+| `0x2813b3dc` | core_notifyPresetReset | H | (core): meters off / on (0x2814e028, 0x2814d634, meter_enablePath both DSPs), listener slot 1 code 0x0301, and editor_postNotice(0x4102, record) |
+| `0x2813b43c` | core_notifyDspLoaded | H | end of each DSP load: meter_enablePath(core, dsp, 1), 0x2814d634(core, 1), slot 2 code 0x0402 (re-enables meters after preset load) |
+| `0x2813b5f0` | core_notifyDspFlowState | H | (core, dsp): 0x2814c450, meter_enablePath(dsp), slot 4 code 0x0904 {+8 u8 dsp} |
 | `0x2813bb9c` | core_notifyTunerOn | H | (core, on): slot 10 code 0x1a0a {+0xc u8 on} |
-| `0x2813bbd8` | helixCore_postMeterChange | H | Builds a 0xa4-byte change record (type 0x280c, kind, output id, level, present flag = level > -1) and calls core listener core+0x42cc |
+| `0x2813bbd8` | core_notifyMeterLevel | H | notice 0x280C (category 12): kind, output id, level, flag level > -1.0; every level move |
+| `0x2813c10c` | coreInt_tunerChanged | H | tuner +0x210 callback (ctx core): reads note/dev (0x28126a20), calls core+0x44f8 (tunerEnable cb) and listener slot 10 with notice 0x1b0a {+8 note, +0xc dev} |
 | `0x28146fc4` | coreInt_getDspRoutingState | H | (core, dsp): returns flow\[dsp\]+1 (routing state 0..4, see 0x28143fe4); 8 callers incl. HelixCore move/delete APIs |
 | `0x281474e0` | core_setDspRootMute | H | (handle, dsp, on): ready checks, core lock, waits 10 ms, sets the DSP's root parameter mute (root slot flow+0xAC8, param id flow+0xACC) to {1, on!=0} via ... |
 | `0x28147590` | core_setDspRootMuteOutput | H | same as 0x281474e0 for the root's muteOutput parameter (flow+0xAD0) |
 | `0x2814bd60` | meter_onValue | H | I/O level meter callback, called inside the DSP receive task (1000cc74 -> 1000fcd4); takes dsp_model_lock whenever the level moved |
 | `0x2814c1a8` | meter_enableAt | H | (preset, position, on): input positions use records core+0x44fc+i*0xb0 (on flag +8, sub +0x4c), output positions core+0x47bc+i*0xb0 (on +8, stereo +9, subs +0x4c/+0x98) ... |
 | `0x2814ce3c` | meter_enablePath | H | (core, path, on): toggles the meters of the path's input/output positions (table 0x2814e854: {0,9,10,19},{20,29,30,39}) and of split/merge per topology 0x28146fc4 |
+| `0x2814d634` | meter_enableFixed | M | (core, on): subscribes / unsubscribes the four fixed meter records at core+0x4b81.. (stride 0x60, two subscriptions each) and per-DSP sets via 0x2814d498 / 0x2814d564 ... |
 | `0x2814da30` | meter_disableAll | H | Unsubscribes every I/O meter; wrapper 0x2814e028 takes the core lock; called by preset load 0x28104484 and the tuner |
 | `0x2814e028` | meters_allOff | H | dsp_model_lock + 0x2814da30: unsubscribes the input/output level meters of both DSPs |
 | `0x282c69b4` | tuner_obj | H | Pointer to the tuner object: +0x14 note (0x80 none), +0x18 deviation in 0.1 cent, +0x20/0x48/0x70/0x98 DSP param ids, +0xc8 offsets on, +0xf0 + 0x28*s string offset (s ... |

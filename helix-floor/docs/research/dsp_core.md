@@ -47,10 +47,12 @@ flowchart TD
 - **Slot tables.** [verified offline] `slot_obj[1024]` at `DM 0x12E64FC` (object pointer) and `slot_ready[1024]` at
   `DM 0x12E68FC`, indexed by the ARM's slot id. Every slot handler checks the id is below 1024, the object is set and
   the slot is ready.
-- **Threads.** [inferred] Apart from the background loop at the end of `dsp_main` (`sw:0017461e`), everything runs
-  as threads created by `sw:0012c679` and woken by semaphores: the audio frame thread `sw:00177d2d` (it waits on
-  `DM 0xC74D4`, posted by the audio DMA callback `sw:00177d1d`), the host message thread `sw:001780a8` (priority
-  `0x55`), the control thread and the event thread `sw:0017be25` (priority 8), which runs the deferred events.
+- **Threads.** [verified offline] Apart from the background loop at the end of `dsp_main` (`sw:0017461e`), everything
+  runs in one of ten threads created at start-up and woken by semaphores (see "Threads and the audio frame loop").
+- **Which DSP is which.** [verified offline] At start `sw:00609daf` (called from `dsp_main`) copies bit 13 of IOP
+  register `0x1C31` into `DM 0xC7360` as 0 or 1. The register is most likely the DPI pin status, i.e. a strap pin
+  [inferred]. The word picks the frame-loop variant, the digital-output test path and some buffer sizes (`0x100` /
+  `0x200` in `sw:0060821c`): it is what tells the two DSPs apart. Which DSP reads 1 is an open question.
 
 ## Handlers for the types the ARM sends
 
@@ -70,7 +72,9 @@ flowchart TD
 - **`0x08`** `sw:00178544`: `{slot, param}`: the class getter writes up to `0x40` words; the reply carries them.
 - **`0x0E`** `sw:0017878b`: `{slot, output id, key}`: adds a listener with the notify callback `sw:00177fdb` and the
   ARM's key. The callback writes `{DM 0xC7EB2, n + 2, key, output id, values...}` to the host stream when the
-  outgoing ring has n + 4 free words; otherwise the update is dropped (see "The host link").
+  outgoing ring has n + 4 free words; otherwise the update is dropped (see "The host link"). Word 0 is always 0:
+  `DM 0xC7EB2` sits in a zero-filled block, the callback's read at `sw:00178006` is the only code that names it, and
+  no code or data word points at it (the host thread's TCB just below ends at `DM 0xC7EB0`).
 - **`0x0F`** `sw:00178807`: `{slot}`: removes every listener of the object that uses that callback (`sw:006099fd`).
 - **Cache types.** `0x10` `sw:00178867` replies `{-1, 0x400000}` (the cache size in words); `0x11` `sw:00178875`
   writes the payload to `DM 0xEE64FC + offset` (the key is not used); `0x12` `sw:001788ef` only replies 0; `0x27`
@@ -81,27 +85,57 @@ flowchart TD
   `0x4E0`-word block at `DM 0xC74E0` and builds the root object from root entry sel - 1 (the ARM sends dsp + 1, so
   each DSP builds its own root); `slot_obj[slot]` = the root, ready.
 - **`0x21`** `sw:00178adb`: sub-commands ([dsp_messages.md](dsp_messages.md)); subs `0x10`, `0x11` and `0x84` post
-  deferred events `{4, 0, 2}`, `{4, 0, 4}` and `{4, 0, 1}`.
+  deferred events `{4, 0, 2}`, `{4, 0, 4}` and `{4, 0, 1}`. Subs `0x80..0x82` drive the digital output (below).
 - **`0x22`** `sw:00178ba3`: a ping. Replies 3 words: the audio block counter `DM 0xC7EA1` (incremented by the frame
   loop), a word that is never written, and the word sent.
 - **`0x23`** `sw:00178bd2` (`sw:00179dd8`): `{parent slot, a, b}`: if member b is an empty placeholder (class 0)
   with the same input and output counts as member a, b's render entry first gets the zero-outputs routine, then b's
   entry takes a's object and every render entry of that object is refreshed (`sw:00179393`). So the routing position
-  b runs block a's object with b's own buffers. Whether a's own entry stays enabled is decided on the ARM side.
+  b runs block a's object with b's own buffers. The handler does not change a's own entry or its enable bit.
 - **`0x28`** `sw:00178cc7`: `{n}` + n x `{slot, param, value}`: under the API lock, each entry with a ready slot goes
   to the same setter as `0x05` (one-word value); entries with a bad slot are skipped. Replies n.
 
 ## Types the ARM never sends
 
-- **`0x02`** `sw:0017825f`: `{slot, x}` rebuilds an existing slot object; for the root, x - `0x600000` picks the root
-  entry to rebuild. [inferred]
+- **`0x02`** `sw:0017825f`: `{slot, x}` rebuilds an existing slot object. [verified offline] The slot must be below
+  1024 and set (else -33); ready is cleared, `api_reinstantiate` (`sw:0017b608`) runs under the API lock
+  `DM 0xE3C9E`, and ready is set again on success.
+  - Root object (the one at `DM 0x9DA4A`, test `sw:001792b3`): x - `0x600000` picks the root entry and must not be
+    negative (else -`0xC56E`). The deferred queue is drained (`sw:00176fe8`), then `sw:0060b11c` clears the frame
+    thread's root pointer `DM 0xC74C4` under the graph lock, clears the `0x4E0`-word block at `DM 0xC74E0`, sets
+    bits 0 and 1 of `DM 0xC487D`, rebuilds the root from that entry (`sw:0017a2bc`: mem_init, parse, build) and
+    stores the new root in `DM 0xC74C4`.
+  - Any other object: the rebuild walk `sw:00179eac`, which calls each primitive's +2 hook.
+  - `slot_obj` is not rewritten. For the root that holds because mem_init always places the root at the H5 base
+    `DM 0x297318`.
 - **`0x06`, `0x07`, `0x09`, `0x0A`, `0x0B`** (`sw:00178468`, `sw:001784d6`, `sw:001785b9`, `sw:00178630`,
   `sw:001786a5`): `{slot, id}` (+ data). `0x06` hands a value to the same setter path as `0x05`; `0x07` and `0x09`
   pass data to entry points of the slot's class; `0x0A` and `0x0B` read from it with a reply (up to `0x40` words /
   one word). [verified offline: the call targets] What the class-level entries are for is not known.
 - **`0x20`** `sw:00178aa1`: an info query `{id}`: 1 a fixed 32-bit constant, 2 100 minus the idle percentage at
-  `DM 0xC3B9B` (below), 3 the sample rate (48000), 11 the word at `DM 0xC4882`, 12 the deferred queue's capacity and
-  peak fill (the peak is cleared by the read), 13 a short string; 4..10 get -3. [verified offline]
+  `DM 0xC3B9B` (below), 3 the sample rate (48000), 11 the checksum-mismatch count at `DM 0xC4882` (below), 12 the
+  deferred queue's capacity and peak fill (the peak is cleared by the read), 13 a short string; 4..10 get -3.
+  [verified offline]
+
+## Digital output (S/PDIF / AES3)
+
+[verified offline unless marked]
+
+- **The transmitter.** IOP registers `0x24A0..0x24A2`, with `0x24D8` and `0x24DE`, are the ADSP-2146x S/PDIF
+  transmitter: control (DITCTL, bit 0 = transmitter enable) and the left / right channel-status words. The register
+  names come from the 2146x register map; the code proves the identity by writing IEC 60958 channel-status codes into
+  them.
+- **Consumer format** `sw:00609e0a`: channel-status byte 0 = `0x04` (consumer, copying permitted) for both channels,
+  and the sample-frequency code in byte 3 from the rate word `DM 0xC736E` (initial 48000): 44.1 kHz 0, 48 kHz 2,
+  88.2 kHz 8, 96 kHz `0xA`, 192 kHz `0xE`. Sets the format word `DM 0xC736D` = 0.
+- **Professional format** `sw:00609f27`: channel-status byte 0 = `0x05` (professional / AES3, no emphasis) and fixed
+  values for the other status bytes. Sets `DM 0xC736D` = 1.
+- **Subs of type `0x21`.** `0x80` sets the enable bit (`sw:00609dfa`), `0x81` clears it (`sw:00609dea`). `0x82` sets
+  it and then (`sw:0060b0aa`), only on the DSP whose `DM 0xC7360` is 1, writes a walking-one test pattern (bit 31 down
+  to bit 8, repeating, the same value to both channels) into `0x60` stereo pairs of the buffer at `*DM 0xC74DE`.
+  `DM 0xC7360` is only tested there, never written.
+- **Internal users.** `sw:00175633`, `sw:0017568d` and `sw:001756e4` switch the transmitter off, set the format
+  (consumer or professional, then the rate) and switch it on again.
 
 ## The host link
 
@@ -126,14 +160,46 @@ flowchart TD
   thread, takes `DM 0xC7FE3` and drops the update, with no retry, when the outgoing ring has fewer than n + 4 free
   words. With live meters and an ARM that is not reading, the meters keep the ring nearly full. If the host loop is
   waiting in a reply write, the next notification waits for the mutex, so the event thread stops handling deferred
-  events; the audio frame thread takes neither lock and keeps rendering the current graph [the audible result
-  inferred].
+  events; the audio frame thread takes only the graph lock `DM 0x9DA73` and keeps rendering the current graph. That
+  this keeps the sound going is [inferred] (a memory check is under "Open questions").
 - **No time-outs or heartbeat on either side.** The ARM connects with both time-outs off (`0x1000e1c8`), so its
   connect request carries no time-out flag, and the DSP then turns its own receive time-out and heartbeat off. A
   waiting reply write ends only when the link is reset: a close from the ARM or an error from the lower link.
-- **For a feature.** [inferred] The DSP answers only as fast as the ARM's receive task reads. If that task stops
-  reading while the ARM keeps sending, the DSP's outgoing ring fills, the host loop stops reading, its incoming ring
-  fills, and then the ARM's sender waits as well; keep the receive path free of waits on locks that a sender holds.
+- **For a feature.** [verified offline: each step read on both sides] The DSP answers only as fast as the ARM's
+  receive task reads. If that task stops reading while the ARM keeps sending, the DSP's outgoing ring fills, the host
+  loop stops reading, its incoming ring fills, and then the ARM's sender waits as well; keep the receive path free of
+  waits on locks that a sender holds.
+
+## Threads and the audio frame loop
+
+[verified offline unless marked]
+
+- **Creating a thread.** `sw:0012c679` takes (TCB, entry, priority, argument): TCB word 0 = priority, word 1 =
+  argument, word 8 = entry; `sw:0012c5ec` fills the rest of the 12-word TCB and the first stack frame.
+- **The ten threads** (priority, entry, TCB):
+  - `0x5A` `sw:00177d2d` audio frame loop (TCB `DM 0xC74A3`), waits on `DM 0xC74D4`, which the audio DMA callback
+    `sw:00177d1d` posts (registered twice by `sw:0060b27e`);
+  - `0x58` `sw:00179205` control thread (TCB `DM 0xC74AF`), waits on `DM 0xC74C7`;
+  - `0x57` `sw:00608838` (TCB `DM 0xC66FB`), `0x56` `sw:001757ae` (TCB `DM 0xC65E2`), `0x54` `sw:001755b4`
+    (TCB `DM 0xC64E2`), `0x32` `sw:00177607` (TCB `DM 0xC736F`): roles not read;
+  - `0x55` `sw:001780a8` host messages (TCB `DM 0xC7EA5`);
+  - `0x52` `sw:00608aad` (TCB `DM 0xC66EF`): a second stream-link accept loop [inferred from its calls];
+  - `0x08` `sw:0017be25` event thread (TCB `DM 0xC7FF3`): waits on `DM 0xE3CBF`, takes the API lock `DM 0xE3C9E`,
+    runs the deferred queue and a second queue `DM 0xE3CB2`;
+  - `0x01` `sw:00174895` link worker (TCB `DM 0xC3B9D`): starts a 200-tick timer on the lower link `DM 0xC4687` and
+    serves the work queue `DM 0xC4653` [role inferred].
+- **Priorities.** That a higher number runs first is [inferred] from the roles (frame loop highest, link worker
+  lowest); the scheduler itself was not read.
+- **The audio frame loop** `sw:00177d2d`, per block: wait on `DM 0xC74D4`, take the graph lock `DM 0x9DA73`, set up
+  the block's buffer pointers, call `graph_render` `sw:0012632e` only when both `DM 0xC74A2` (sub `0x12`, boot
+  default 1) and the root pointer `DM 0xC74C4` are non-zero, run the output stage, count the block in
+  `DM 0xC7EA1` / `0xC7EA2`, and post the semaphore held in `DM 0xC74C2` every `DM 0xC74C3` blocks (30 at start,
+  recomputed from the block period). With either word at 0 everything but the render call still happens.
+- **Two variants.** `DM 0xC7360` picks between two versions of the loop: one sets 5 buffer pointers and ends in
+  `sw:00174dbc`, the other 6 (the extra one is `DM 0xC74DE`, the digital-output buffer used by sub `0x82`) and ends
+  in `sw:00174bc9`.
+- **Whether a DSP is rendering** can be read from memory: `DM 0xC7EA1` rising by about 3,000 a second, and
+  `DM 0xC74A2` and `DM 0xC74C4` both non-zero.
 
 ## Rendering and the block calling convention
 
@@ -147,6 +213,11 @@ flowchart TD
 - **Render entry** (built by `sw:001796f2`, refreshed by `sw:00179393`): [0] the member record (Blob 0), [1] bit 0 =
   in the active list, [2] the object (37-word record), [3] process routine (object +`0x23`), [4] the instance's DM
   base (heap H0) or 0, [5] its PM base (heap H1, on-chip block 3) or 0, [6] input buffer, [7] output buffer.
+- **Active and next lists.** Each composite has two render-pointer lists, one word per member: the active list
+  (member table +7 / +8) and the next list (+9 / +10). The list rebuild `sw:001794d2` fills the next list from the
+  enabled members and then, under the graph lock `DM 0x9DA73`, swaps the two pairs, so after each rebuild the active
+  list lives in the other heap (H7 / H8). Code that walks a composite's active list must read +7 / +8 under the graph
+  lock each time, never keep the base.
 - **Buffers.** One buffer is 16 words, one 16-sample block. E[6] / E[7] are the pool base of the member's nesting
   depth + 16 x the first index of its input / output list. An n-channel port is n consecutive buffers: channel k is
   at I1 + 16k (input) and I2 + 16k (output).
@@ -162,16 +233,22 @@ flowchart TD
   routines read the parent's buffers from there.
 - **C kernels.** A C process routine goes through the veneer `sw:001265b0`: R4 = I1 (in), R8 = I2 (out), R12 = the
   object (from E[2]); it saves I7 / B7 / L7 / M15 and switches to the C stack `DM 0xE3884..0xE3923`; `sw:001265dd`
-  restores them. Example: the stock stereo primitive `0x9C51` (process `sw:0012c088`) loops over its channels at
-  in + 16c / out + 16c [verified offline; that its init sets 16 and 2 is inferred]. Process routines may be ISA
-  (from `0x8C000`) or VISA.
+  restores them. Process routines may be ISA (from `0x8C000`) or VISA.
+- **Example: the stock stereo primitive `0x9C51`.** Its init `sw:00616804` stages three config words through
+  `sw:00600c78` (ids 0, 1, 2 go to `DM 0x212B10`, `0x212B11`, `0x212B12`) and builds the instance with
+  `sw:00601093`, which clears instance DM[0..`0x80`], copies the staged words into DM[0] = 16 (samples per block,
+  which is also the channel stride), DM[1] = 1/3000 s (the block period, 16 / 48000, as a float) and DM[2] = 2
+  (channels), sets DM[`0x2C`] = `0x90`, and puts the staging words back to 16, 1/3000 and 1 (mono). Its process
+  routine `sw:0012c088` (C body `sw:0013b65c`) reads DM[0] and DM[2] and loops over the channels at in + 16c /
+  out + 16c. A C primitive can take its per-instance config the same way.
 - **What a kernel must preserve.** I7 / B7 / L7 (the list cursor), M15 (0, used by the call) and the hardware loop
   stack (the list is a DO loop). I3 is reloaded for each entry, and the renderer restores the caller's registers at
   the end, so all other registers are the kernel's. The renderer does not clear the L registers: set L0 / L1 / L2 /
   L8 before using I0 / I1 / I2 / I8 (stock kernels do).
-- **Stereo NAM.** [inferred from the above] A stereo host's primitive member must take [0, 1] in and out
-  (consecutive buffers, as `0x600096`'s); its kernel processes I1[0..15] -> I2[0..15] and I1[16..31] -> I2[16..31].
-  The repo's NAM entry already takes in = I1 and out = I2, so only the second channel at +16 is new.
+- **Stereo NAM.** A stereo host's primitive member must take [0, 1] in and out (consecutive buffers, as
+  `0x600096`'s); its kernel processes I1[0..15] -> I2[0..15] and I1[16..31] -> I2[16..31], as `0x9C51` does. The
+  repo's NAM entry already takes in = I1 and out = I2, so only the second channel at +16 is new; a C kernel can keep
+  the stride and channel count in its instance as `0x9C51` does.
 
 ## Class hook functions
 
@@ -191,62 +268,112 @@ flowchart TD
   - set-param (+4, `sw:00613387`, R4 = parameter id, R8 = value pointer, R12 = object): ids 5..`0x90` go to DM[id]
     and set DM[3] = 1; ids 2..4 go to DM[0..2], and also to PM[0..2] while `DM 0xC74A0` (sub `0x0F`) is set; id 9000
     goes to DM[4] and clears PM[3..12]. Called for each initial value at instantiation and by types `0x05` / `0x28`.
-  - process (+5): `sw:0012a04e`.
+  - process (+5): `sw:0012a04e`. Instance DM[4] selects its routine from the mode table `DM 0xE3E18`; modes 12 and 13
+    are VISA routines (`sw:0060ba63`, `sw:0060bab8`).
+- **The `0x822` scratch areas.** `DM 0xE3FC8..0xE3FDD` is used only by `0x822`'s own code: its kernel, its init and
+  its mode 12 / 13 routines. The words around it are jump tables. Stock firmware clears it every time any `0x822`
+  instance is created.
 - **What the framework does not clear.** Re-instantiating a slot resets each sub-heap cursor and clears only the
   37-word object records (`sw:00179615`): an instance's DM / PM / SDRAM keep the previous occupant's words. A
   kernel must initialise all of its own state past what its init hook clears.
-- **For the repo's NAM build** (class `0x128`, record `DM 0x200088`, using `0x822`'s three hooks): while the block is
-  bypassed every list rebuild zeroes its PM[3..12]; creating a NAM instance zeroes `DM 0xE3FC8..0xE3FDD`, harmless
-  unless something keeps state there between blocks [inferred].
+- **For the repo's NAM build** (class `0x128`, record `DM 0x200088`, using `0x822`'s three hooks):
+  - while the block is bypassed every list rebuild zeroes its PM[3..12];
+  - creating a NAM instance zeroes `DM 0xE3FC8..0xE3FDD`, as creating any `0x822` does; this can only matter to a
+    live `0x822` block running mode 12 or 13 at that moment;
+  - init's DM[3] = 1 matches the Floor NAM kernel's own "a parameter was written" flag, so it only forces one model
+    check; the kernel does not read DM[4]; its own state starts at DM[12] (cleared by init), its PM state above PM[12]
+    and its rings above DM `0x90` are cleared by the model load. That these effects are harmless is [inferred] from
+    reading the kernel (see "Open questions").
 
 ## The idle word DM 0xC3B9B
 
 - **What writes it.** [verified offline] Only the background loop at the end of `dsp_main` (`sw:0017470c`, write at
   `sw:00174725`): it spins 5,000,000 passes of a count-down loop, measures them with the cycle counter (EMUCLK), stores
   3.0e9 divided by the elapsed cycles as a float (divide `sw:001267ae`) and starts again.
-- **What it measures.** [inferred] The percentage of time the DSP is idle. Every thread preempts the spin, so the
-  elapsed time grows with all non-background work: graph rendering, host messages, parameter traffic, the control
-  thread, deferred events and interrupts, not only the blocks. The scale reads 100 when nothing runs if one spin pass
-  takes 6 cycles; the repo's burn-loop calibration (linear, base 21.7% against 22% measured) agrees.
-- **Update rate.** [inferred] One value per 5,000,000 passes, about 30 million idle cycles (about 67 ms of idle time
-  at ~450 MHz). The wall-clock period is that divided by the idle fraction (about 86 ms at 22% load, 155 ms at 57%),
-  and each value is the average over its window.
+- **What it measures.** The spin is the only code that runs outside a thread [verified offline], so every thread and
+  interrupt lengthens its window: graph rendering, host messages, parameter traffic, the control thread, deferred
+  events and interrupts, not only the blocks. That it reads the share of time the DSP is idle depends on the
+  scheduler, which was not read [inferred].
+- **Scale.** [inferred] It reads 100 when nothing else runs if one spin pass takes 6 cycles. The spin is two
+  instructions, a decrement and a non-delayed conditional jump back [verified offline]; on the 2146x pipeline a taken
+  non-delayed jump costs 3 aborted fetches and the condition set just before it 1 stall, so 2 + 3 + 1 = 6. The repo's
+  burn-loop calibration (linear, base 21.7% against 22% measured) agrees.
+- **Core clock.** Start-up `sw:00124249` writes the PLL control register (IOP register `0x2000`) with multiplier 18,
+  no divider [verified offline], so the core clock is 18 x CLKIN: 450 MHz with a 25 MHz CLKIN [inferred: CLKIN is a
+  board fact]. The DDR2 set-up `sw:001242c4` programs a refresh divisor of 1,742, which fits a 225 MHz DDR2 clock
+  (7.8 us refresh), i.e. half of 450 MHz [inferred].
+- **Update rate.** [inferred] One value per 5,000,000 passes [verified offline], about 30 million idle cycles (about
+  67 ms of idle time at 450 MHz). The wall-clock period is that divided by the idle fraction (about 86 ms at 22% load,
+  155 ms at 57%), and each value is the average over its window.
 - **Reading it.** [verified offline] The type `0x20` query id 2 returns 100 minus the word (a load percentage); the
   stock ARM never sends it. Nothing else reads the word.
-- **Negative readings.** [inferred] The elapsed count is a signed 32-bit difference: a window longer than 2^31
-  cycles (about 4.8 s at 450 MHz, idle below about 0.6%) gives a negative value. The large negative readings seen
-  just before audio breaks up fit a window of about 9.5 s.
-- **Neighbours.** `DM 0xC3B9A` holds the code stored by the fault stop `sw:00124204` (which marks `DM 0xC62E2` and
-  halts) [inferred]; `DM 0xC3B9C` is a read-and-clear word returned by `sw:0017484a`, not load-related.
+- **Negative readings.** [verified offline: the arithmetic] The elapsed count is a 32-bit difference converted to a
+  float as signed: a window of 2^31 to 2^32 cycles gives a negative value, and a window past 2^32 cycles wraps to a
+  small count and reads as a large idle figure (a falsely low load). At 450 MHz [inferred] 2^31 cycles is about
+  4.8 s (idle below about 0.6%), and a reading of -225 is a window of 2^32 minus 13.3 million cycles, about 9.5 s,
+  just short of the wrap. The large negative readings seen just before audio breaks up fit such windows.
+- **Neighbours.** `DM 0xC3B9C` is a read-and-clear word returned by `sw:0017484a`, not load-related. `DM 0xC3B9A`
+  belongs to the fault stop (below).
+
+## Fault stop
+
+[verified offline]
+
+- **`sw:00124204`** turns interrupts off, stores R15 at `DM 0xC3B9A`, clears the `0x4E0`-word block at
+  `DM 0xC74E0`, writes the pair `{0xDEADBEEF, R15}` at `DM 0xC62E2` and at `DM 0xC63E2`, and loops forever.
+- **`DM 0xC3B9A` is the address of the failed check.** Every caller loads R15 with its own code address before the
+  jump. The callers: `sw:0017483f`, `sw:00174ce3` and `sw:00174d0e` (a word-sum mismatch), `sw:00178098` (a short
+  notification write), `sw:0017be91` (the event thread) and the stub `sw:0012447a`.
+- **Checksum mismatches** are counted in `DM 0xC4882` by `sw:00174bf6` just before the stop; type `0x20` query 11
+  returns the count.
+- After a DSP hang, `DM 0xC3B9A` and the two marker pairs say which check stopped it.
 
 ## Heaps
 
 - **`mem_init`** `sw:0017a099` runs on every graph load (type `0x18`; the unused graph-load types `0x01` and `0x19`
   run it too), not only once at start-up. The stock ARM sends `0x18` only at bring-up. [verified offline] It registers
   the 5 audio-buffer pools (below) at `DM 0x9DA20`, then 9 heaps as `{base, end, current}` at `DM 0x9DA2F..0x9DA49`,
-  zero-fills each, aligns H2 to 1K words, and takes the root object (`0x25` words from H5, pointer at `DM 0x9DA4A`)
-  and its member table (`0x10` words from H3, `DM 0x9DA4B`). So anything a feature keeps in a registered heap is lost
-  on a graph load. [inferred]
-- **What sizes an instance.** [verified offline] A member record's budget words (Blob 0, [model_db.md](model_db.md))
-  give its DM (+13, H0), PM (+14, H1) and SDRAM (+15, H2; a composite's SDRAM base is rounded up to 1K) words and
-  the counts below it: composites (+16), objects (+17) and port records (+18). A composite member gets sub-heaps of
-  exactly these sizes and its members carve from them (`sw:001796f2`); a primitive gets its DM / PM / SDRAM blocks.
+  zero-fills every heap at its full size and every pool, aligns H2 to 1K words, and takes the root object (`0x25`
+  words from H5, pointer at `DM 0x9DA4A`) and its member table (`0x10` words from H3, `DM 0x9DA4B`). So anything a
+  feature keeps in a registered heap is lost on a graph load. [verified offline]
+- **How members draw from the heaps.** [verified offline] The heap entries travel as a 27-word set, 3 words per
+  heap; each object record's words 0..`0x1A` are its own copy (heap k at words 3k..3k+2). A composite member's copy
+  starts at its parent's cursor and ends at its budget. `sw:001796f2` takes, per member record (Blob 0,
+  [model_db.md](model_db.md)):
+
+  | Member record word | Heap | Taken |
+  |---|---|---|
+  | +13 DM words | H0 | the instance's DM |
+  | +14 PM words | H1 | the instance's PM |
+  | +15 SDRAM words | H2 | the instance's SDRAM (a composite's base rounded up to 1K) |
+  | +16 composites | H3 | 16 words each (member table) |
+  | +17 objects | H4, H5, H7, H8 | 8 words each (render entry), 37 (object record), 1 (active list), 1 (next list) |
+  | +18 port records | H6 | 6 words each |
+
+- **Member table** (16 words, H3): [0] parent argument, [1] the render entries (H4), [2] member count, [3] the object
+  records (H5), [5] the 6-word records (H6), [6] their count, [7] / [8] active list and count, [9] / [10] next list
+  and count, [11] class descriptor, [12..15] = -1. [verified offline]
+- **6-word records.** [verified offline] Object +`0x24` points to its member's 6-word record (member record +19 is
+  its 1-based index, 0 = none). Each 6-word record also gets its own DM block (H0) and PM block (H1), both zeroed,
+  and an SDRAM block (H2, not zeroed), sized by the class descriptor's 4-word entries. A primitive's instance DM / PM /
+  SDRAM blocks are not zeroed.
 
   | Heap | Range (base..end) | Size | Holds |
   |---|---|---|---|
-  | H0 | `0x96BA4..0x9BA5F` | `0x4EBB` | instance DM, on-chip block 0 [verified offline] |
-  | H1 | `0xE4466..0xE674A` | `0x22E4` | instance PM, on-chip block 3 [verified offline] |
-  | H2 | `0x328000..0xED7000` | `0xBAF000` | instance SDRAM [verified offline] |
-  | H3 | `0x9BB60..0x9C530` | `0x9D0` | member tables, 16 words per composite [inferred from the sizes] |
-  | H4 | `0xB2000..0xB73B8` | `0x53B8` | 8-word render entries [verified offline; matches a live read] |
-  | H5 | `0x297318..0x2AF64B` | `0x18333` | 37-word object records [verified offline] |
-  | H6 | `0x2AF64C..0x2AF982` | `0x336` | 6-word port records [inferred from the sizes] |
-  | H7, H8 | `0x9C530..0x9CFA7`, `0x9CFA8..0x9DA1F` | `0xA77` each | one word per object [inferred from the sizes] |
+  | H0 | `0x96BA4..0x9BA5F` | `0x4EBB` | instance DM, on-chip block 0 |
+  | H1 | `0xE4466..0xE674A` | `0x22E4` | instance PM, on-chip block 3 |
+  | H2 | `0x328000..0xED7000` | `0xBAF000` | instance SDRAM |
+  | H3 | `0x9BB60..0x9C530` | `0x9D0` | member tables, 16 words per composite |
+  | H4 | `0xB2000..0xB73B8` | `0x53B8` | 8-word render entries [also matches a live read] |
+  | H5 | `0x297318..0x2AF64B` | `0x18333` | 37-word object records |
+  | H6 | `0x2AF64C..0x2AF982` | `0x336` | 6-word records |
+  | H7, H8 | `0x9C530..0x9CFA7`, `0x9CFA8..0x9DA1F` | `0xA77` each | the active and next render lists, one word per member, trading roles at every rebuild |
 
-- **The heaps have no slack.** [verified offline: sizes computed from the root graphs] Each heap is the root
-  records' need to the word: H0 and H2 are DSP 0's root exactly, H1 DSP 1's; H3 is 157 x 16, H5 2,679 x 37, H6
-  137 x 6; H4, H7 and H8 hold 2,679 objects, DSP 1's 2,678 members plus the root. Shrinking any heap breaks DSP 1's
-  graph, and bigger or more blocks have to fit the per-slot budgets instead.
+- **The heaps are sized to the root graphs.** [verified offline: sizes computed from the root graphs] H0 and H2 are
+  DSP 0's root exactly, H1, H3 (157 x 16), H5 (2,679 x 37: DSP 1's 2,678 members plus the root) and H6 (137 x 6)
+  DSP 1's. The root takes only its object record (H5) and member table (H3), no render entry or list word, so H4, H7
+  and H8 keep exactly one object's worth spare (8, 1 and 1 words). Bigger or more blocks have to fit the per-slot
+  budgets instead.
 - **Per-slot budgets.** [verified offline] The amp placeholder (member 3 of the amp harness `0x60000D`, class
   `0x6000C9`) allows DM `0x596`, PM `0x1FA`, SDRAM `0x800`, 3 composites, 154 objects and 6 port records. A class
   that needs more than any of these fails to bind. The fx slot budgets are in [model_db.md](model_db.md).
@@ -254,8 +381,7 @@ flowchart TD
   `DM 0x9DA20`: one pool per nesting depth 0..4 at `0x96754`, `0x96844`, `0x968E4`, `0x96AC4`, `0x96B84`, holding 15,
   10, 30, 12 and 2 buffers of 16 words. Graphs nest at most 5 deep (a deeper member is refused, -`0x7AC3`). A stereo
   port takes 2 consecutive buffers at its depth.
-- **Sub-heaps and pools.** [verified offline] Each object keeps its own copy of the heap entries and a composite's
-  members carve sub-heaps from it (`sw:001796f2`). `sw:0017b300` registers 6 more pools at `DM 0xE39FB` over
+- **SDRAM pools.** [verified offline] `sw:0017b300` registers 6 more pools at `DM 0xE39FB` over
   `0x12E7CFC..0x135DF2F`, the highest SDRAM address the code uses statically.
 
 ## Class registry
@@ -264,10 +390,15 @@ flowchart TD
   only the first 202 (`0x200000..0x20064F`) are primitive classes: `sw:0060b6c1` inserts `0x650` / 8 = `0xCA` records
   (count at `sw:0060b6cf`) into the primitive trie `DM 0x9DA51` (nodes from `0x200910`, insert `sw:0060b7b4`). The
   other 88 (`0x200650..0x20090F`) are registered by app init into a second trie (`DM 0xE3A0D`, pointer
-  `DM 0xC7FE9`) with low ids such as `0xA`, `0xB`, `0xD`: the parameter-map node operations [inferred]. Ids such as
-  `0x4A`, `0x4E` and `0x50` that FINDINGS says to avoid are in this second table, not primitives.
+  `DM 0xC7FE9`) with low ids such as `0xA`, `0xB`, `0xD`. Ids such as `0x4A`, `0x4E` and `0x50` that FINDINGS says to
+  avoid are in this second table, not primitives.
+- **The second table's records** have the primitive layout `{id, four hooks, routine, 0, 3}`. [verified offline]
+  `sw:0017a651` looks an id up in the second trie, builds an 11-word node (node +3..+8 = record +1..+6) and calls
+  record +5; it runs during class apply (types `0x03` / `0x13`: `sw:0017bb1a` through `sw:0017b1df` and
+  `sw:0017b092`), so these are node types built from a class blob's node table. That they implement the parameter
+  map is [inferred].
 - **A new primitive id** (instead of reusing `0x128`) needs a free record inside the first 202 and the count at
-  `sw:0060b6cf` raised; the operation table follows directly, so nothing can be appended. [verified offline]
+  `sw:0060b6cf` raised; the second table follows directly, so nothing can be appended. [verified offline]
 
 ## DSP SDRAM map
 
@@ -276,8 +407,8 @@ flowchart TD
 | Range (DM) | Use |
 |---|---|
 | `0x200000..0x20064F` | primitive registry, 202 records |
-| `0x200650..0x20090F` | parameter-map operation records, 88 |
-| `0x200910..` | registry trie nodes and C data |
+| `0x200650..0x20090F` | class-apply node records, 88 |
+| `0x200910..` | registry trie nodes and C data (staged instance config at `0x212B10..0x212B12`) |
 | `0x21CD06..0x297317` | graph stream buffer for type `0x18` (exactly stock Blob 0) |
 | `0x297318..0x2AF64B` | H5, object records |
 | `0x2AF64C..0x2AF981` | H6 |
@@ -301,31 +432,45 @@ flowchart TD
   argument}`. `sw:001770cf` pushes an item stamped with the block counter; `sw:00176fe8` drains the ring and calls each
   item's callback. Model code posts through `sw:00179fa2`; sub `0x11` posts through `sw:00177187`. Type `0x20`
   query 12 reads the capacity and the peak fill.
-- **The audio frame loop** `sw:00177d2d` counts blocks in `DM 0xC7EA1` / `0xC7EA2` and runs the graph renderer
-  `sw:0012632e` while `DM 0xC74A2` (sub `0x12`) is non-zero, otherwise another path. [inferred]
 - **Free-area status of `0x2F4202..0x2FFFFF`** (48,638 words). [inferred] No registered heap or pool covers it, no
-  code immediate or initialised data word points into it, and no host message writes there (each writes only into
-  the fixed areas above) [verified offline]. Two reads a minute apart with a light preset showed it unchanged
-  [verified on a unit]. The objects seen in the live reads just above the external code, from `0x30DAC0`, are the
-  NAM build's own: the repo moves the DSP's 37-word object heap there (`stage_model.py`) and the reads were taken on
-  a NAM build. On stock firmware nothing is placed there. It is still a candidate until it has been read with a heavy
-  preset and after a power cycle.
+  INIT data or zero-fill block in Entry 2 initialises it, no code immediate or initialised data word points into it,
+  and no host message writes there (each writes only into the fixed areas above) [verified offline]. Two reads a
+  minute apart with a light preset showed it unchanged [verified on a unit]. The objects seen in the live reads just
+  above the external code, from `0x30DAC0`, are the NAM build's own: the repo moves the DSP's 37-word object heap
+  there (`stage_model.py`) and the reads were taken on a NAM build. On stock firmware nothing is placed there. It is
+  still a candidate until the check under "Open questions" has been run.
+- **SDRAM size.** The DDR2 controller is set up in `sw:001242c4` (IOP registers `0x1812..0x1817`, refresh
+  `0x181D`), with a dummy read of `DM 0x200000`. The code's highest static use (`0x135DF2F`) already needs more than
+  64 MB, so a 128 MB part (top `0x21FFFFF`) is likely [inferred].
 
 ## Open questions
 
-1. Whether `0x2F4202..0x2FFFFF` stays untouched with a heavy preset and after a power cycle: two reads with the
-   DSP memory reader would settle it.
-2. Which member-record count draws from which of H3, H4, H6, H7 and H8 (inferred from the sizes): a read of
-   `sw:001796f2` against one object record read from a unit.
-3. The idle word's scale: the cycles per spin pass (6 is inferred) and the core clock, from a pair of EMUCLK reads
-   around a known loop, or from the existing burn-loop data.
-4. Whether the NAM kernel tolerates its init's DM[3] / DM[4] writes, the PM[3..12] reset while bypassed and stale
-   words above DM `0x90` after a model swap: a kernel test with those three effects added.
-5. The values the stereo primitive `0x9C51`'s init (`sw:00616804`) sets (16 and 2 inferred): a read of the setter
-   it calls, `sw:00600c78`.
-6. Word 0 of notifications (`DM 0xC7EB2`; the ARM expects 0): a read.
-7. What the IOP register `0x24A0` bit 0 controls (subs `0x80..0x82`): the ADSP-2146x register map.
-8. SDRAM above `0x135DF30`: a read past that range, or the memory chip's part number.
+1. **Is `0x2F4202..0x2FFFFF` free?** On the unit, read-only, on both DSPs on stock 3.80: read `DM 0x2F4202` for
+   `0xBDFE` words (a) right after a power cycle, (b) with a heavy preset loaded and audio running, (c) again a minute
+   later, and once more after a preset change. Same contents in (b), (c) and after the change = free (power-on
+   contents may be non-zero, that is fine); any words that change = in use: note their addresses.
+2. **SDRAM above `0x135DF30`.** On the unit, read-only: read 16 words at `DM 0x200000` (the registry, known) and 16 at
+   `DM 0x2200000`. Equal = a 128 MB part whose addresses wrap at `0x2200000`: the top is `0x21FFFFF` and
+   `0x135DF30..0x21FFFFF` is a candidate; then read `0x135DF30` and `0x2000000` for `0x100` words each, twice across a
+   preset change (unchanged = unused). Different = a larger part. On the host instead: decode DDR2CTL0's row / column
+   / bank fields with the ADSP-2146x hardware reference, or read the memory chip's part number.
+3. **Which DSP has `DM 0xC7360` = 1.** On the unit, read-only: read `DM 0xC7360` (1 word) on each DSP; expect 0 on
+   one and 1 on the other. The 1 is the DSP that runs the 6-pointer frame loop (the extra pointer `DM 0xC74DE`) and
+   the test-pattern path of sub `0x82`. On that DSP also read `DM 0xC736D` and `DM 0xC736E` and compare them with the
+   digital-output format and rate in Global Settings (0 = S/PDIF consumer, 1 = AES professional).
+4. **Does a host-link stall keep the sound going?** On the unit, read-only, during a stall: read `DM 0xC7EA1` twice
+   about a second apart (rising by about 3,000 = blocks are being processed) and `DM 0xC74A2` and `DM 0xC74C4` (both
+   non-zero = the renderer is being called); listening at the same time tells whether it is heard.
+5. **Idle word scale and update rate:** the cost of one spin pass (6 cycles inferred) and the core clock (450 MHz
+   inferred) need the ADSP-2146x programming reference (branch costs, PLL and DDR2 refresh fields) and the board's
+   CLKIN frequency.
+6. **NAM kernel and the `0x822` hooks:** whether the kernel tolerates its init's DM[3] / DM[4] writes, the PM[3..12]
+   reset while bypassed and stale words above DM `0x90` after a model swap (reading says yes): the repo's kernel test
+   (KernelCheck) with those three effects added.
+7. **The second registry table's role:** what the 88 node types do once built at class apply: a read of the routines
+   their records point to (record +5) and of how `sw:0017b092` uses the nodes.
+8. **Thread priorities and the unnamed threads:** a read of the scheduler (does a higher number run first) and of the
+   entries `sw:00608838`, `sw:001757ae`, `sw:001755b4` and `sw:00177607`.
 
 ## Addresses
 
@@ -334,7 +479,9 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | Address | Name | | What |
 |---|---|---|---|
 | `0x1000e1c8` | dspMgr_connectDsp | H | dsp 0 -> link 0x110, dsp 1 -> 0x210, ctx client = 0x28156D38 + dsp*0xA4A8; flags 0, so the DSP links have no timeouts |
-| `sw:00124204` | fault_stop | M | Stores the error code, clears DM 0xC74E0..(0x4E0 words), writes markers, loops forever |
+| `sw:00124204` | fault_stop | H | Interrupts off (MODE1 IRPTEN clear), DM 0xC3B9A = R15 (every caller loads R15 = its PC), zero DM 0xC74E0 (0x4E0), {0xDEADBEEF, R15} at DM 0xC62E2 and 0xC63E2, hang |
+| `sw:00124249` | pll_setup | M | PMCTL (IOP 0x2000) sequence: PLLM = 18, PLLD 0, INDIV 0, DIVEN; CCLK = 18 x CLKIN (450 MHz at 25 MHz) |
+| `sw:001242c4` | ddr2_setup | M | DDR2CTL0..5 (IOP 0x1812..0x1817) = 0x18018A48, 0x18D0448A, 0x642, 0x4000, 0x8000, 0xC000; DDR2RRC 0x181D = 0x05A006CE (refresh divisor 1742); waits IOP 0x181E bit 8 ... |
 | `sw:0012632e` | graph_render | H | Saves the caller's whole register file (sw:1254EB/1255E1), walks the root member table's active render list (+7 base, +8 count) via sw:126373, restores |
 | `sw:00126373` | render_list_run | H | DO loop over render-entry pointers (I7 circular, L7 = count): I15=E\[3\], I0=E\[4\], I8=E\[5\], I1=E\[6\], I2=E\[7\], I3=E; CALL (M15,I15) with M15=0 |
 | `sw:001263a0` | render_composite (0x8CBE0) | H | Process routine of every composite: pushes loop state and its I1/I2 on the PM stack at DM 0xE387F, runs the child's active list, pops |
@@ -347,19 +494,22 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `sw:001267ae` | fdiv | H | Float divide R0 / R1 (RECIPS + Newton steps) |
 | `sw:0012a04e` | prim822_process | H | 0x822's ISA kernel (process 0x8E01A); uses DM 0xE3FC8 / 0xE3FD4 as scratch |
 | `sw:0012c088` | prim9c51_process | H | Primitive 0x9C51 (stock stereo \[0,1>0,1\], registry 0x2005C8) process 0x8EAD8: veneer -> C sw:17BFB7 |
-| `sw:0012c679` | thread_create | M | (tcb R4, entry R8, prio R12): used for the frame thread (177D2D, tcb DM 0xC74A3) and the host message thread (1780A8, from sw:60B534) |
+| `sw:0012c5ec` | thread_init | H | Fills TCB words 2..0xB and the initial PM/DM stack frame for a new thread |
+| `sw:0012c679` | thread_create | H | (tcb, entry, prio, arg on stack): tcb\[0\] = prio, tcb\[8\] = entry, tcb\[1\] = arg, then sw:12C5EC sets up the 12-word TCB and stack |
+| `sw:0013b65c` | prim9c51_dsp | H | Channel loop c = 0..inst\[2\]-1 over in + c*inst\[0\] and out + c*inst\[0\] (channel k at +16k); init sets 16 and 2 (M) |
 | `sw:0017461e` | dsp_main | H | Start-up calls (app init 60B846; last, sw:124405 clears FLAGS bit 6, a flag pin), then the background idle-measurement loop at sw:17470C |
+| `sw:00174895` | link_worker_thread | M | Thread prio 1 (TCB DM 0xC3B9D): starts a 200-tick timer on lower link DM 0xC4687, then serves work queue DM 0xC4653 forever |
 | `sw:00176c88` | msp_read | H | vtbl\[0\]: waits on obj+1 while the rx ring is empty and state is 3; copies or skips; adds 4 x words read to obj+0x6F and queues the tx job to send the window update. |
 | `sw:00176db5` | msp_skip | H | vtbl\[2\]: discard n received words (read with no destination); -43 on bad args. |
 | `sw:00176dd5` | msp_write | H | vtbl\[1\]: while words remain: state != 3 -> -4; tx ring free 0 -> queue tx job, wait on obj+1 (no timeout); else copy. Returns n. Blocks the caller for as long as the ... |
 | `sw:00176ef4` | msp_flush | H | vtbl\[3\]: arg 0: queue the tx job if data is pending, no wait (used by host loop and notify). Arg != 0: wait until nothing is pending. |
 | `sw:001770cf` | defq_push | H | Adds a deferred record with interrupts masked only (no mutex); returns -9 when full. Producers never wait. |
-| `sw:00177d1d` | audio_dma_cb | M | Callback registered by sw:60B27E: posts semaphore DM 0xC74D4 that the frame thread (sw:177D2D) pends on |
-| `sw:00177d2d` | audio_frame_loop | M | Per-block loop: counts blocks in DM 0xC7EA1/0xC7EA2, runs graph_render (12632E) when DM 0xC74A2 != 0, else the alternate path |
+| `sw:00177d1d` | audio_dma_cb | H | Posts semaphore DM 0xC74D4 (sem_post sw:12C40C); registered twice in sw:60B27E |
+| `sw:00177d2d` | audio_frame_loop | H | Pend DM 0xC74D4, lock DM 0x9DA73; variant by DM 0xC7360; graph_render only when DM 0xC74C4 (root) and DM 0xC74A2 are non-zero; always counts blocks in DM 0xC7EA1/2 and ... |
 | `sw:00177f42` | msg_read_payload | H | (stream, len, hdrbuf, nhdr, tailbuf, maxtail): reads nhdr words into hdrbuf and the remaining len-nhdr words into tailbuf; error -42 if len > nhdr+maxtail (rest ... |
 | `sw:00177fdb` | notify_output_cb | H | Listener callback: lock 0xC7FE3; drop if tx ring free < n+4; else write {DM 0xC7EB2, n+2, key, outputId} + n values, flush(0); short write -> fault stop 124204. |
 | `sw:001780a8` | host_msg_loop | H | Host thread (prio 0x55): accept, hello word 0x7D65EAE5, then per message: read 2-word header, run handler, lock DM 0xC7FE3, write reply {token, status, data}, flush(0) ... |
-| `sw:0017825f` | msg02_reinstantiate_slot | M | {slot, x}: obj must exist; ready=0; api_reinstantiate(obj,x): for the root object x-0x600000 selects the root entry to rebuild (graph_reinstantiate), otherwise ... |
+| `sw:0017825f` | msg02_reinstantiate_slot | H | {slot, x}: ready = 0; api_reinstantiate; ready = 1. slot_obj is not rewritten (the root always sits at DM 0x297318) |
 | `sw:001782de` | msg03_apply_class_blob | H | {slot} + blob into 0xED9000 (max 0xD4FB words); needs an existing slot object (made by 0x18/0x01/0x04); ready=0; api_apply_class_blob(blob,obj,n): blob word0 must be 3 ... |
 | `sw:0017835c` | msg04_bind_member_slot | H | {parentSlot, memberIdx (1-based), newSlot}: slot_obj\[newSlot\] = member memberIdx of the parent object (obj+0x1D member table, 8-word entries, entry+2 = object) ... |
 | `sw:001783ed` | msg05_set_param | H | {slot, param} + value (<=0x40 words on the stack, else buffer 0x12E6CFC up to 0x1000): slot must be ready; obj_set_param(obj,param,value): class setter (17A762) if the ... |
@@ -379,24 +529,42 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `sw:00178c48` | msg27_cache_move | H | {?, srcOff, srcLen, ?, dstOff, dstLen}: memmove of min(srcLen,dstLen) words inside the cache (0xEE64FC), both ranges must end <= 0x400000; overlap-safe |
 | `sw:00178cc7` | msg28_set_param_batch | H | {n} then n x {slot, param, value}: under api_lock, each entry with a valid ready slot goes to api_set_param (same path as 0x05, 1-word value); invalid slots are skipped ... |
 | `sw:00178e9e` | graph_parse | H | (see the note) |
+| `sw:00179205` | control_thread | H | Thread prio 0x58 (TCB DM 0xC74AF): pends DM 0xC74C7, runs sw:16F3F8 / sw:173930 work |
+| `sw:001792b3` | is_root | H | Returns 1 when obj == DM 0x9DA4A |
 | `sw:001792c5` | obj_bind_primitive | H | Looks the type up in trie DM 0x9DA51; obj\[0x1F..0x22\] = record +1..+4 (0 -> no-op sw:1792BF), obj\[0x23\] = +5 (process); calls obj\[0x1F\](obj). Composite ids go to ... |
 | `sw:00179393` | obj_refresh_entries | H | For every parent render entry holding this object: routine = obj\[0x23\], I0/I8 = obj DM/PM base (0 if empty); composites get 0x8CBE0 |
-| `sw:001794d2` | composite_rebuild_list | H | Builds the next active render list from enabled members (sw:1790C7), swaps it in under mutex DM 0x9DA73; calls obj\[0x21\] (reset hook) for each disabled primitive member |
+| `sw:001794d2` | composite_rebuild_list | H | Builds the next list in member table +9/+10, then under DM 0x9DA73 swaps it with the active list +7/+8 (H7/H8 alternate roles) |
 | `sw:00179615` | obj_instantiate_composite | H | Marks composite (obj\[0x1B\] bit0), resets each sub-heap cursor to its base, clears only the H5 record range, builds members (1796F2) and the render list (1794D2) ... |
-| `sw:001796f2` | obj_instantiate_members | M | Carves the object's member table, per-member words, 37-word records, 8-word entries and 6 words per port from the object's heap copies with an end check; mapping to ... |
+| `sw:001796f2` | obj_instantiate_members | H | Heap use per member record: +13 DM->H0, +14 PM->H1, +15 SDRAM->H2 (1K-aligned), +16 x16->H3, +17 x8->H4 / x37->H5 / x1->H7 / x1->H8, +18 x6->H6; heap k is object words ... |
 | `sw:00179dd8` | obj_route_member | H | with a's n_in/n_out, b's entry gets zero_outputs, then b's entry object = a's object and its entries are refreshed: position b runs a's object with b's buffers |
 | `sw:00179ff2` | obj_walk_f2 | M | Recursive walk calling obj\[0x20\] (registry +2) on primitives; called from sw:179EAC (from api_reinstantiate and sw:17B9D8) |
-| `sw:0017a099` | mem_init | H | Registers 5 small pools 0x96754..0x96BA4 (table DM 0x96748: 5 bases, 5 sizes) at DM 0x9DA20, then 9 heaps {base,end,cur} at DM 0x9DA2F..0x9DA49, zero-fills each ... |
+| `sw:0017a099` | mem_init | H | Zero-fills the 5 buffer pools and all 9 heaps (H2 = 0xBAF000 SDRAM words) on every graph load; root object = first H5 record (DM 0x297318), root member table from H3 ... |
 | `sw:0017a3e1` | id_trie_lookup | H | 16-way nibble trie lookup (table, id) -> record pointer; used for primitives (DM 0x9DA51) and ops (DM 0xC7FE9) |
+| `sw:0017a651` | opnode_create | H | Looks an id up in the second trie (DM 0xC7FE9), copies record +1..+6 into an 11-word node (+3..+8), calls record +5; called from sw:17B092 during api_apply_class_blob ... |
 | `sw:0017b300` | sdram_pools_init | H | Clears and registers 6 more SDRAM pools at DM 0xE39FB.. ({base,end,cur}): 0x12E7D2A..0x135DF30 (+0x2E words at 0x12E7CFC); highest statically used SDRAM address 0x135DF2F |
+| `sw:0017b608` | api_reinstantiate | H | Under API lock DM 0xE3C9E: root -> drain deferred queue, sw:60B11C(x - 0x600000 + 1) (x - 0x600000 < 0 -> -0xC56E); else sw:179EAC(obj, x) |
 | `sw:0017bb1a` | api_apply_class_blob | H | First check: blob word 0 must be 3 (else error); then flag bits of word 1 select the relocation pass |
 | `sw:0017be25` | event_thread | H | Thread prio 8 (created in dsp_app_init 60B892): pend sem DM 0xE3CBF, lock API lock DM 0xE3C9E, defq_dispatch(0xE3CA4), a second queue DM 0xE3CB2 (17753A), unlock, repeat. |
-| `sw:006093a8` | hostlink_accept | H | (was hostlink_open) Resets both rings, waits on the condition for a SYN (state 1), sets own receive limit obj+0x6F = 4 x rx free, state 3, queues SYN-ACK. |
+| `sw:00600c78` | cfg_stage_set | H | (id, valueptr): id 0/1/2 -> DM 0x212B10/11/12 (staged samples-per-block, block period, channels); id 3 no-op; returns 0 |
+| `sw:00601093` | inst_cfg_build | H | (config): zero-fills instance DM\[0..0x80\], DM\[0\] = staged 16, DM\[1\] = staged 1/3000, DM\[2\] = staged channels, DM\[0x2C\] = 0x90; then resets staging to 16 ... |
+| `sw:00608aad` | link2_thread | M | Thread prio 0x52 (TCB DM 0xC66EF): a second stream-link accept loop (sw:6093A8 / reset 609687) |
+| `sw:006093a8` | hostlink_accept | H | Resets both rings, waits on the condition for a SYN (state 1), sets own receive limit obj+0x6F = 4 x rx free, state 3, queues SYN-ACK. |
 | `sw:00609578` | hostlink_init | H | MsgStreamPort init (DSP copy of PODPlay MsgStreamPort.c): rx ring obj+0x10, tx ring obj+0x18, condition obj+1, vtable DM 0xC6872, lower-link client obj+8 with event ... |
 | `sw:00609687` | hostlink_reset | M | Closes the link after an error (state handling, wakes waiters); read in part. |
+| `sw:00609daf` | dsp_strap_read | H | At start (from dsp_main): DM 0xC7360 = bit 13 of IOP 0x1C31 (most likely DPI pin status) as 0/1 |
+| `sw:00609dea` | dit_disable | H | Clears bit 0 (DIT_EN) of IOP 0x24A0: S/PDIF transmitter off (sub 0x81) |
+| `sw:00609dfa` | dit_enable | H | Sets bit 0 (DIT_EN) of IOP 0x24A0: S/PDIF transmitter on (subs 0x80, 0x82) |
+| `sw:00609e0a` | dit_set_consumer | H | Consumer format: DITCTL top bytes 0x04/0x04 (status byte 0), IEC 60958 rate code from DM 0xC736E (44.1k 0, 48k 2, 88.2k 8, 96k 0xA, 192k 0xE) into status byte 3 of IOP ... |
+| `sw:00609f27` | dit_set_professional | H | Professional (AES3) format: DITCTL top bytes 0x05/0x05, 0x2CC0 to 0x24A1/0x24A2, 0x9E0000 to 0x24D8/0x24DE; DM 0xC736D = 1 |
+| `sw:0060b0aa` | sub82_test_pattern | H | If DM 0xC7360 == 1: writes a walking-one pattern (bit 31 down to bit 8, repeating) to both channels of 0x60 stereo pairs at *DM 0xC74DE. Does not write DM 0xC7360 |
+| `sw:0060b11c` | root_rebuild | H | (sel, &out): clears DM 0xC74C4 under the graph lock, zero DM 0xC74E0 (0x4E0), sets bits 0,1 of DM 0xC487D, sw:17A2BC(sel) builds the root, stores it in DM 0xC74C4 and ... |
+| `sw:0060b27e` | host_thread_setup | M | also registers the {4,0,2} and {4,0,3} listeners at boot (event class word = 4 assumed from I5 set at sw:0060b48b) |
 | `sw:0060b534` | host_thread_setup | H | Clears slot tables, creates the host thread (entry 1780A8, prio 0x55, TCB DM 0xC7EA5), inits mutex 0xC7FE3, builds link object 0xC7F62 (609578, buf 0xED7000, 0x1000 + ... |
 | `sw:0060b6c1` | prim_registry_init | H | Inits trie DM 0x9DA51 (nodes from 0x200910) and inserts the first 0xCA = 202 records at 0x200000 (count at sw:60B6CF: R2 = 0x650), then mem_init |
 | `sw:0060b7b4` | id_trie_insert | H | Inserts (id, record) into a nibble trie, allocating 0x20-word nodes |
+| `sw:0060ba63` | prim822_mode12 | H | 0x822 mode-12 routine (VISA); uses scratch DM 0xE3FC8 / 0xE3FD4 with helper sw:60B938 |
+| `sw:0060bab8` | prim822_mode13 | H | 0x822 mode-13 routine (VISA); same scratch use |
 | `sw:00613387` | prim822_set_param | H | Stomp 0x611DDD role (registry +4, obj\[0x22\]): (pid, valueptr, obj): pid 5..0x90 -> DM\[pid\], DM\[3\]=1; pid 2..4 -> DM\[0..2\] (+PM\[0..2\] when DM 0xC74A0 set); pid ... |
 | `sw:0061343a` | prim822_init | H | Stomp 0x611E90 role. Clears DM\[0..0x90\], PM\[0..0xC\] (fixed sizes), DM\[3\]=1, DM\[4\]=0, and global scratch DM 0xE3FC8 (12) and 0xE3FD4 (10) |
 | `sw:0061349e` | prim822_reset | H | Stomp 0x611EF4 role (registry +3, obj\[0x21\]). Clears PM\[3..12\]; called while the member is disabled at each list rebuild |
+| `sw:00616804` | prim9c51_init | H | 0x9C51 init: stages 16, 1/3000, 2 and builds the instance via sw:601093 (DM block = obj\[0\]) |

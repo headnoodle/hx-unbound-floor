@@ -6,16 +6,50 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([kerne
 |---|---|---|---|
 | `0x100000e4` | reset | H | VTOR=0x10000000, FPU on (CPACR), MSP 0x100011e0, zero .bss 0x10080280..0x10086a30 and SDRAM .bss 0x28156d20..0x285a3210, jump to the kernel with (stack 0x10086a30 ... |
 | `0x100001bc` | defaultHandler | H | bkpt; b . for NMI, SVC, DebugMon and all unused IRQs |
+| `0x100001c0` | hardFault | H | (see the note) |
+| `0x100024b4` | clk_readCoreHz | H | core Hz = 12 MHz x (PLL1 MSEL+1) / 2 from CGU 0x40050044 -> 0x10080280 |
 | `0x100024fc` | irq_m0app | H | IRQ1, doorbell from the M0 core: clears the event, posts 0x1008028c (IPC rx task) / 0x1008029c; bad ring indexes -> halt |
+| `0x10002edc` | spiComm_buildTxFrame | H | 1 KB frame {0xfacef00d, seq<<24/chan<<16/words, payload, 0xd00fecaf at end} |
+| `0x100030dc` | spiComm_init | H | frame size 0x400; registers rx 0x10002c7c and tx builder 0x10002edc with the SPI driver |
+| `0x100031f4` | spiComm_start | H | writes empty frames (0xfacef00d / 0xd00fecaf) into both tx blocks, starts the link (0x100060d0) |
 | `0x10003264` | irq_lcd | H | IRQ7: LCD frame swap, posts 0x10080590 |
+| `0x10003bfc` | uart_write | H | (port 0..3, buf, n): writes 16-byte bursts to THR (table 0x1000c020: USART0, UART1, USART2, USART3) after each transmit-empty semaphore |
+| `0x10003de8` | ssp_open | H | (handle, cfg): handle 0 SSP0 0x40083000, 1 SSP1 0x400c5000; cfg {u16 bits, u8, u8, u32 MHz} |
 | `0x10004a94` | irq_sdio | H | IRQ6: eMMC interrupt, posts 0x1008070c / 0x10080714 |
 | `0x100053e8` | irq_gpdma | H | IRQ2: clears channel status, calls per-channel callback table 0x10081b44 (args 0x10081b64) with PRIMASK set |
+| `0x10005d50` | spiLink_dmaDone | H | SSP DMA completion callback: posts ctx+0x44 (wakes task 10/11) |
+| `0x10005d58` | dspSpiLink_task | H | tasks 10/11: per completed block flips buffer index, calls rx handler (ctx+0x1c) on the received 1 KB block and tx builder (ctx+0x24) on the next tx block, queues the ... |
+| `0x10005e68` | dspSpiLink_open | H | (link 0/1): pins, SSP0 (link 0) or SSP1 (link 1) 16-bit 20 MHz, two mutexes, 500 us settle |
+| `0x100060d0` | dspSpiLink_start | H | creates the link task (prio 70, stack ctx+4, 0x800), sem ctx+0x44, DMA-done callback 0x10005d50, queues the first rx/tx blocks |
+| `0x10006150` | dspSpiLink_stop | H | clears run flag, joins and reaps the link task |
+| `0x10006178` | dspSpiLink_txBlock | H | (link, i) -> ctx+0x34 + i*0x400 |
+| `0x10006190` | dspSpiLink_setRxHandler | H | (link, fn, arg) -> ctx+0x1c/+0x20 under mutex ctx+0x10 |
+| `0x100061c4` | dspSpiLink_setTxBuilder | H | (link, fn, arg) -> ctx+0x24/+0x28 under mutex ctx+0x10 |
 | `0x10009934` | timer_startPeriodic | H | (ms, n): NVIC on, PR = 204*ms-1, MR0 = 999 -> one interrupt every ms milliseconds |
+| `0x100099a8` | timer_initFreeRun | H | (prescale, n): reset, PR = prescale-1, TC = 0, MCR = 0; used once for TIMER1 (204 -> 1 MHz) |
+| `0x100099dc` | timer_run | H | (n): TCR = 1 |
+| `0x100099f8` | timer_reset | H | (n): TCR = 3 (stop + reset) |
 | `0x10009a14` | irq_timer0 | H | IRQ12-15 share the shape (0x10009a3c/64/8c): clear IR, call table 0x100855fc\[n\](0x100890fc\[n\], 0x1008560c\[n\]) |
+| `0x10009a64` | irq_timer2 | H | IRQ14: writes IR = 4 (MR2 flag, not MR0), calls callback slot 2 if set; TIMER2 is never started |
+| `0x10009a8c` | irq_timer3 | H | IRQ15: writes IR = 8, calls callback slot 3 if set; TIMER3 is never started |
 | `0x10009ab4` | timer_setCallback | H | (cb, arg, n): hardware timer callback slot |
 | `0x10009ae4` | softTimer_task | H | task 23, prio 16: each TIMER0 post advances manager 0x10085e24 by 1 ms and fires due timers |
 | `0x10009b60` | timers_init | H | TIMER0 1 ms with callback 0x10009b10 (posts 0x1008561c), TIMER1 free-running at 1 MHz |
+| `0x10009b9c` | softTimer_add | H | (timer, ms, cb, arg): create + start on manager 0x10085e24 via thunks; callers 0x100072e8, 0x1000764e (L6 Link) (changed from M) |
 | `0x10009bcc` | micros | H | TIMER1 counter, 1 us, 32-bit free-running (veneer 0x28156d10) |
+| `0x1000a13c` | ecomDrv_task | H | task 16: runs the queued read (0x1000b6dc) or write (0x1000b6ec); polls 5 ms for 10 rounds after a request, else 500 ms (changed from M) |
+| `0x1000a3ec` | ecomDrv_init | H | GPIO5\[4\]/GPIO5\[3\] (pads P2_4/P2_3) bit-banged I2C, backing stream at +0x14, mutex 0x10085e7c, task 16 (prio 3) |
+| `0x1000a48c` | ecomDrv_reset | H | clears state, rewinds the stream, resets the bus state (0x1000b534) |
+| `0x1000a4f0` | ecomDrv_read | H | (addr16, len <= 8): queues a read, status 0xff (busy); len > 8 -> status 0xaa |
+| `0x1000a548` | ecomDrv_write | H | (addr16, data, len <= 8): copies data to 0x100861c4, queues a write, status 0xff |
+| `0x1000a5ac` | ecomDrv_status | H | status byte: 0xff busy, 0xaa error, else done (read: byte count) |
+| `0x1000a5b8` | ecomDrv_getData | H | (dst, n <= 8): copies the read data from 0x100861c4 |
+| `0x1000b6fc` | ecomI2c_readByte | H | (nack): reads 8 bits MSB first, then ACK or NACK |
+| `0x1000b80c` | ecomI2c_writeByte | H | MSB first, half bit sleep(2) (one 10 us tick or more), returns 1 on ACK |
+| `0x1000b8a0` | ecomI2c_start | H | start condition then sends the address byte (0x1000b80c), returns ack |
+| `0x1000b908` | ecomI2c_stop | H | stop condition |
+| `0x1000b994` | ecomI2c_readBlock | H | reads up to 8 bytes per transaction without crossing an 8-byte boundary; address byte 0xB1 / page bits; address wraps at 64 |
+| `0x1000c460` | timer_regTable | H | TIMER0..3, 0x1c B each: IR, TCR, TC, PR, MCR, MR0 addresses + IRQ number (12..15) |
 | `0x10086200` | os_tick64 | H | 64-bit 10 us tick count |
 | `0x10086208` | os_cycSnapshot | H | last DWT CYCCNT read by the tick; on the unit 0x40000000 = frozen counter |
 | `0x10086210` | os_cycSum64 | H | sum of CYCCNT deltas per tick; stuck at 0x40000000 on the unit (TRCENA off) |
@@ -48,13 +82,14 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([kerne
 | `0x100891a0` | os_atomicDec | H | --*p under PRIMASK, returns new value |
 | `0x100891b8` | os_irqSave | H | PRIMASK set, returns 1 if interrupts were on (veneer 0x28156b00) |
 | `0x100891c8` | os_irqRestore | H | cpsie i if arg != 0 (veneer 0x28156958) |
+| `0x100891d0` | os_inIsr | H | clz(CONTROL) >> 5: true only for CONTROL == 0; an FPU-using handler (FPCA = 1) counts as a task (changed from M) |
 | `0x100891dc` | os_mutexInit | H | {owner 0, count 0} |
 | `0x10089258` | os_mutexTryLock | H | takes it if free or own (count+1), else -1; ISR -> -1 (veneer 0x28156c90) |
 | `0x1008931c` | os_semInit | H | (sem, max, init): max 0 means 0xfffffffe; count = min(init, max) |
 | `0x100893ec` | os_semCount | H | returns the count (veneer 0x28156b08) |
 | `0x10089400` | os_condInit | H | returns 0 (cond holds no state; its address is the key) (veneer 0x28156a30) |
 | `0x100894d4` | os_condBroadcast | H | wakes every task waiting on cond; PendSV if any; ISR-safe (veneer 0x28156b20) |
-| `0x10089520` | os_sysTick | H | tick+1 (64-bit 0x10086200), adds CYCCNT delta to 0x10086210, wakes every sleeper whose wake tick passed, PendSV if any; ~242 instructions a tick on the unit's state |
+| `0x10089520` | os_sysTick | H | cycle model on the unit state: 405-487 cycles a tick (20-24% of 2,040), 450-530 with wake-ups; CYCCNT sum = elapsed cycles, not busy time |
 | `0x100895b8` | os_buildRunList | H | links every used TCB via +0x2C sorted by +0x1C descending, ties by TCB index; head 0x1008626c, count 0x10086270 |
 | `0x10089644` | os_pickNext | H | halts if the outgoing task's guard 0xdeadbeef is gone; runs the first READY task of the run list, else idle (40) |
 | `0x100896a8` | os_runListHead | H | returns *0x1008626c |
@@ -62,17 +97,46 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([kerne
 | `0x100896cc` | os_taskStart | H | (id): sets READY if used and not exited, PendSV; no ISR check, PRIMASK only (veneer 0x28156ac8) |
 | `0x1008971c` | os_sleepUs | H | sleep ceil(us/10) ticks (min 1) from now; no ISR check (would sleep the interrupted task); scan task sleep(10000) = 10 ms; boot task sleep(1000000) seen ~0.75 s from ... |
 | `0x1008977c` | os_taskIsExited | H | (id) -> flags bit 2 |
-| `0x2809cc8c` | midiClkSend_task | H | task 35, prio 66: MIDI clock out (sem 0x28196dbc, micros, sleep) |
+| `0x28082654` | l6Link_timeoutTimer | H | the only software timer: 2000 ms, callback 0x100072bc (stops itself, calls the L6 Link client callback +0x140 with an empty message) |
+| `0x2809c2cc` | hotkey_task | H | task 21: ring records -> HID reports {modifier byte, usage = table 0x2809c5f0\[key\] = key+3} via 0x281109fc / 0x28110a4c |
+| `0x2809c3f4` | hidKbd_init | H | ring 0x2819546c (10-byte records, 0x190 B), sem 0x28195464, creates task 21 (prio 15), mutex 0x2819561c |
+| `0x2809c490` | hidKbd_start | H | sets run flag +0x210, starts task 21 |
+| `0x2809c4d8` | hotkey_queuePress | H | (key 0..99, 8 modifier flags) -> 10-byte record {0, key, flags} into ring 0x2819546c (object 0x28195250), wakes task 21 |
+| `0x2809c5f0` | hidKbd_usageTable | H | 100 bytes: 0, then HID usages 0x04..0x66 for keys 1..99 |
+| `0x2809c660` | midiClkIn_drain | H | task 32: 8-byte events {port, kind 0..3, -, -, u32 time} -> 0x2811193c / 0x281119b4 / 0x281119f0(time) / 0x28111978 on instance +0x24 (port 0) or +0x24c (changed from M) |
+| `0x2809c730` | clkIn_timeTask | H | task 33: every 500 ms under mutexes 0x28195624+0x4ec/+0x4f4 calls 0x281118e8(uptime) |
+| `0x2809c788` | clkModule_task | H | task 34: 12-byte records from ring 0x28196a18 (sem 0x28196a08, mutex 0x28196a10) -> listener lists 0x28195628/30/38/40 by kind; kind 3 value/10 as float |
+| `0x2809cc8c` | midiClkSend_task | H | F8 to USB (+0x290) / DIN (+0x291) every period; skips missed ticks; os_sleepUs(due-now); sem wait when both off |
+| `0x280a1c4c` | cc_fireHotkey | H | (cc, slot, pressed): key +0x90, three modifier picks +0x8d..+0x8f -> 0x2809c4d8; release 0x2809c580 (EXP toe slot releases at once) |
+| `0x280dd590` | tempoLed_task | H | task 29: 1 ms loop; when app ready, 0x281b9b40 set and fs 11 function = 1, toggles fs 11 ring every half beat (ms at 0x281b9b3c); off while overlay 1/2 (changed from M) |
 | `0x280e93fc` | workerPool_start | H | (pool): sem +0x18 (max 60), creates task 0x280e9888 with prio +0x2C, stack +0x24/+0x28, id at +0x3C, name at +0x40; pools Requests 0x281c5674 (24), Notifications ... |
 | `0x280f7e30` | thread_create | H | PODPlay Thread.h: creates the task with entry 0 and params {prio, stack, size}, user word = &id |
 | `0x280f7ed4` | thread_start | H | sets entry 0x280f7d64 (trampoline, arg = Thread) and starts the task |
+| `0x280f8004` | evq_dispatch | H | listDispatcher: event kind 1 refused (-0x11); kinds 0/2 delivered to every listener in order |
+| `0x280f8120` | evq_init | H | container 0x281db354: mutex, allocators, dispatch queue with task 30 (prio 61, stack 0x281d8b30, 0x1400), dispatcher 0x280f8004 |
+| `0x280f823c` | evq_subscribe | H | (fn, ctx): adds a listener; fn(ctx, payload) runs in task 30 for kinds 0 and 2 |
 | `0x281090d0` | softTimer_advance | H | (mgr, delta64): now += delta, fires due timers, all under the manager mutex (+0x1C) |
 | `0x2810910c` | softTimer_create | H | (timer, mgr, cb, arg...): init fields, link |
 | `0x2810916c` | softTimer_stop | H | unlinks a timer |
 | `0x281091a4` | softTimer_start | H | (timer, interval64): links into the manager's active list |
-| `0x2810923c` | taskMgr_init | H | sem (+0xC), mutex (+4), job list (+0x1C) |
+| `0x2810923c` | taskMgr_init | H | (mgr): sem +0xc, mutex +4, job list +0x1c; only caller dsp_msg_layer_init (one TaskManager 0x282006f4) |
 | `0x2810925c` | taskMgr_run | H | waits the manager sem, then runs every queued job's fn with the manager mutex held |
+| `0x281092a4` | taskMgr_jobInit | H | (job, mgr, fn): callers MsgRouter 0x2810a1c8 and msgStreamPort_init 0x2810b7f4 only |
 | `0x281092e8` | taskMgr_schedule | H | PODPlay TaskManager: queue a job {link,link,mgr,fn} once, under PRIMASK, and post the manager sem; ISR-safe |
+| `0x28109340` | log_task | H | (see the note) |
+| `0x28109430` | log_printf | H | %02d/+task id + text (<=0x80) into 0x281ffdc0 when 0x281fdd99 set; len 0x28200054, pending flag 0x28200058; also queued to a ring 0x281ffda0 |
+| `0x2810952c` | log_init | H | pin set-up, opens UART port 2 (USART2) at 115200 (passed as a double), 8 KB ring 0x281ffda0 on 0x281fdd9c, sem 0x281ffe40, creates/starts task 1 (prio 65, stack ... |
+| `0x28109a84` | log_error | H | (code, file, line): maps the error code to a text (jump table) and prints it through log_printf; returns the code |
+| `0x28109d2c` | app_hardFault | H | copies the 8 stacked words (r0-r3, r12, lr, pc, xPSR) to a 32-byte local on the MSP, then b . forever; no log, no reset |
 | `0x2810be48` | msgLayer_task | H | task 8, prio 60: starts task 9 then runs TaskManager 0x282006f4 forever |
 | `0x2810be78` | msgLayer_tick | H | task 9, prio 30: every 200 ms 0x2810a544(0x28200280, 200) |
-| `0x2811525c` | app_main | H | main, run as task 0 (prio 1, 8 KB SRAM stack), argv = 0x1008025c: argv\[1\]\[0\] == 2 -> full SD/MMC init; boot order: panel MCU update, header check 0x28115658 ... |
+| `0x2810c010` | sysEcom_init | H | calls ecomDrv_init, sets 0x28201adc = 1 on success |
+| `0x2810f778` | ecomUsb_task | H | task 5: runs ECOM requests queued by the channel-2 handler (0x2810f6f0) with ecomDrv and answers the M0 on channel 2 (changed from M) |
+| `0x281107a8` | usbMsgChannel_task | H | task 12: drains outgoing editor messages (0x28109e24) to bulkUsb_send (IPC channel 3), then calls completion callbacks; blocks while the host does not read 0x81 (changed ... |
+| `0x281118e8` | clkIn_broadcastTime | H | sends event 9 {time} to every listener of the clock-in registry 0x282c5420 (when both enable bytes set) |
+| `0x2811525c` | app_main (names) | H | boot screen looks up pictures by name: Helix_Splash (0x2811534a), fallback HelixLogo (0x28115bb8), Icon_Firmware (0x28115444) |
+| `0x28195250` | g_hidKbd | H | +0 init flag, +0x20c task id, +0x210 run flag, +0x214 sem, +0x21c record ring, +0x3cc mutex (0x2819561c) |
+| `0x281db354` | g_eventContainer | H | helix-common hd_container: +8 init flag, +9 started, +0xc dispatch queue, +0x40 allocator |
+| `0x281fdd99` | g_logEnabled | H | u8 log gate, 1 after log_init |
+| `0x281ffda0` | g_logRing | H | (see the note) |
+| `0x282006f4` | g_msgTaskManager | H | the only TaskManager; run by task 8; router 0x282002c8 and every MsgStreamPort queue jobs on it |

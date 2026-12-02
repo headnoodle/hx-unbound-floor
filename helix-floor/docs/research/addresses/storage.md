@@ -8,7 +8,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([stora
 | `0x100042d4` | sdStream_flushIfDirty | H | vtable slot 3 (vtable 0x1000c114 holds 0x100042d5); not a Ghidra function entry, falls into 0x100042de |
 | `0x100042de` | sdStream_flush | H |  |
 | `0x10004310` | sdStream_write | H | write-back cache |
-| `0x100043bc` | sdStream_read | H | vtable slot 0 |
+| `0x100043bc` | emmc_stream_read | H | a read that reaches the window end exactly also loads the next window (moves the window) |
 | `0x1000446c` | sdStream_open | H | (stream, buf, log2 sectors, sector): window = 2^n sectors (pool sector if buf 0), reads the whole window at open |
 | `0x10004510` | sdStream_close | H |  |
 | `0x10004a5c` | sdStream_allocPoolSector | H | allocates one 512 B buffer from pool object 0x10081b20 (via 0x10011828 -> 0x28108888); buffers 0x10080718..0x10081b20 (10 x 512 + 8) |
@@ -33,7 +33,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([stora
 | `0x280eece4` | lib_cmdIrDelete | H | librarian cmd 15 |
 | `0x280f12fc` | lib_validateIrImport | H | (see the note) |
 | `0x280fa034` | globals_init | H | rjfs_init(0x281db6bc, locks, 0x10, 0x1ec82, 0xa0, 0x14) + register "Globals" |
-| `0x280fa4cc` | globals_writeFile | H | (file) msgpack writer: file 0 = set 1 (ids 0xbe..0xcb, 14), 1 = set 2 Global Settings (ids 0..0x88, g_settings_main), 2 = set 0 (ids 0x96..0xa4, 15), 4 = set 3 (11 ... |
+| `0x280fa4cc` | globals_writeFile | H | (n) shared Globals writer; n 0 = Global EQ (byte 01 + map of 14, ids 0xbe..0xcb), 2 = ids 0x96..0xa4, 5 = ids 0xfa..0x17d (byte 04 + map16 132), 3 nothing |
 | `0x280fa758` | globals_resetKeepFile3 | H | deletes Globals files 0-2 and 4-7 |
 | `0x280fa8e8` | globals_readFile | H | (file): opens Globals file n (fs 0x281db6bc, inits on demand), reads it whole, msgpack-parses a 1-entry map {set: \[{id: value}...\]} and applies it (0x280fa79c) |
 | `0x280fb364` | globalParams_init | H | rjfs_init(0x281db738, locks, 0x10, 0x22174a, 0xa0, 0x28): 4 files |
@@ -43,7 +43,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([stora
 | `0x280fe228` | preset_remapIrListByMd5 | H | key 12 array -> core+0xc08 remap; no key check; array length not bounded by 128 |
 | `0x28100064` | signalFlow_unpackBlockBody | H | reads the block body keys 9, 10, 11, 12, 24, 27 (27 = IR MD5: remaps the slot by MD5) |
 | `0x28102818` | mpIndex_readEntry | H | marketplace index module (3 instances x 0x84 B): reads the 12-byte entry of file `index` into the cache (+0x60), zeroes it if empty |
-| `0x28102ddc` | mpIndex_setEntry | H | writes {+0 u32, +4 u32, +8 u16 flag} and updates the flag bitmap |
+| `0x28102ddc` | mpIndex_setEntry | H | (index, file, flag, b, c): 12-byte record write + per-file bitmap bit (flag != 0) |
 | `0x28103874` | presetFile_initDesc | H | (index, name, desc): zero 0x188 B, +0 index, +4 name <= 0x13 chars |
 | `0x28103abc` | presetFile_readSection | H | (desc, logical 0..11, mode 0 normal / 1 raw / 2 raw if present, buf, max) reads key+value bytes of one section; logical 0=key7 1=key0 2=key1 3=key3 4=key4 5=key2 6=key5 ... |
 | `0x28103eec` | presetFile_close | H | closes desc+0x18 and desc+0xd0 |

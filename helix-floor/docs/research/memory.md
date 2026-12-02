@@ -13,33 +13,44 @@ RAM is in [m0_usb.md](m0_usb.md).
   at `0x10088a30` with the first process stack's base and size (`0x10086a30`, `0x2000`): that stack is
   `0x10086a30..0x10088a30`, the gap between the kernel's data and segment 1. It stays the boot task's (slot 0)
   stack: after the boot that task sleeps there for good [verified on a unit: its task record].
-- **The last 4 KB of segment 1 are in use, but not as a task stack** [verified on a unit: bank-1 read]: the area
-  `0x1008aa38..0x1008ba38` is zeros in the file. At run time no task record points into it (the task table is in
-  [kernel.md](kernel.md)); it holds four 1 KB blocks, each starting with the marker `0xfacef00d`, and blocks of the
-  same kind continue below it from about `0x10089a40`. The area's start and end (`0x1008aa38`, `0x1008ba38`) are held as a pair
-  at `0x10082b10` / `0x10082b14`. Segment-0 code around `0x10002edc` and `0x100030dc` uses the marker [verified
-  offline]. The owner is open: the other pointers to the blocks sit in the two per-DSP link contexts (`0x10082bc0`,
-  `0x10082c0c`) and in the stacks of the DSP link tasks 10 and 11, and the start / end pair lies inside task 11's stack,
-  so the DSP SPI link is the likely owner [inferred]. Nothing in the area reaches past `0x1008ba38`.
+- **The last 8 KB of segment 1 are the DSP link's frame buffers** [verified offline; contents seen on a unit]:
+  `0x10089a38..0x1008ba38` is zeros in the file and is not a task stack (no task record points into it; the task
+  table is in [kernel.md](kernel.md)). At start-up `dsp_msg_channels_init` (`0x2810bf34`) gives each DSP link d
+  (0 or 1) two areas of 2 KB:
+  - receive: `0x10089a38 + 0x800 * d`, at `+0x30` of that link's context;
+  - transmit: `0x1008aa38 + 0x800 * d`, at `+0x34`.
+
+  The contexts are `0x10082bc0` and `0x10082c0c` (`0x4c` apart). Each area is a double buffer of two 1 KB frames:
+  the link's frame pump (tasks 10 and 11, kernel.md) runs each link continuously in full-duplex 1 KB frames over
+  SSP0 (link 0) and SSP1 (link 1), flipping between the two buffers. SPIComm (init `0x100030dc`, frame size `0x400`)
+  builds every transmit frame (`0x10002edc`): the marker `0xfacef00d`, a word holding sequence << 24, channel << 16
+  and the word count, the queued messages, and `0xd00fecaf` at the end of the frame. [verified on a unit: bank-1
+  read] At run time the transmit area holds four such frames and receive frames of the same kind sit below it.
+  The transmit area's start and end are also held as a pair at `0x10082b10` / `0x10082b14`. Nothing in the buffers
+  reaches past `0x1008ba38`. Leave the whole range alone.
 - **The segment-1 tail `0x1008ba38..0x10092000` is free at run time** [verified on a unit]. The repo's modules already
   run there (FINDINGS 2026-11-15 called it "unproven"). Evidence, 2026-12-01:
   - no code or data in any segment holds an address in it (a 4-byte scan of all four segments; the few hits are
     instruction bytes that look like addresses);
   - two 32 MB SDRAM dumps taken on the unit: the only pointer into it is the repo's own info module's command handler;
   - bank 1 read back on the unit (`0x10080000..0x1008ba38`): the only word holding an address in it is
-    `0x1008ba38` itself at `0x10082b14`, the end of the block area (previous point);
+    `0x1008ba38` itself at `0x10082b14`, the end of the frame buffers (previous point);
   - a pattern written over the free part and checked after a session of normal use, twice: 6,384 words on one build,
     5,808 on another (past the modules there), **0 changed** both times.
 - **Free SDRAM** for live tests is `0x29900000..0x2a000000` as FINDINGS says; the repo's tools use parts of it (see
   FINDINGS). `0x29a10000..0x29a20000` was used for module tests on 2026-12-01 without trouble [verified on a unit].
 - **The boot state word `0x282c574c`** [verified offline]: built in the boot `0x2811525c` at `0x28115688`. The boot
-  clears it, then ORs in bits for power-on footswitch combinations (read with `0x2808c034(key)`, a bit of the switch
-  bitmap; which physical switch each key is was not traced):
+  clears it, then ORs in bits for power-on footswitch combinations. A key is read with `0x2808c034(key)`, which tests
+  bit `key` of the bitmap `0x28175ad0`; the footswitch scan `0x2808b7e0` writes the word `0x28175ad4`, so key
+  `0x20 + k` is footswitch scan index k (which physical switch each index is: open question below):
   - keys `0x24` + `0x25` give `0x100` (bit 8, the "reset Global Settings" combination);
   - `0x26` + `0x27` give `0x600` (bits 9, 10);
   - `0x27` + `0x28` give `0xe00` (bits 9-11);
   - `0x28` + `0x29` give `0xc0f00` (bits 8-11, 18, 19);
-  - `0x24` + `0x2b` give `0x2000` (bit 13, "clear all").
+  - `0x24` + `0x2b` give `0x2000` (bit 13, "clear all");
+  - `0x25` + `0x2b` give `0x20000` (bit 17, requested update mode: the boot tests it at `0x2811576a`, with the word
+    held in a register, before any DSP entry is opened; [update_and_boot.md](update_and_boot.md)). Line 6
+    documents FS 6 + FS 12 as the update-mode combination, which fits key `0x20 + k` being FS k+1 [inferred].
 - **Seen on a unit.** [verified on a unit, 2026-12-01, read-only memory reads] The boot state word read 0 after a normal restart.
 
   An empty Globals file 3 adds `0xf00`. Then, when the persistent boot flag (the pending boot request read by
@@ -68,19 +79,7 @@ RAM is in [m0_usb.md](m0_usb.md).
   out; the unknowns are the state the USB, display and DSP links are in after a warm jump, and the clocks the
   bootloader leaves (the bootloader is not in the `.hxf`).
 
-## Addresses
+## Open questions
 
-| Address | Name | | What |
-|---|---|---|---|
-| `0x100001e0` | main stack | H | `0x100001e0..0x100011e0`, initial SP `0x100011e0` (vector table word 0) |
-| `0x10082b10` | block area limits | H | start and end of the block area `0x1008aa38..0x1008ba38`; inside task 11's stack (owner M: the DSP link) |
-| `0x10086a30` | first process stack | H | `0x10086a30..0x10088a30` (base and size passed to segment 1's entry) |
-| `0x10088a30` | segment 1 entry | H | the kernel start the reset code jumps to |
-| `0x10089a40` | 1 KB blocks | H | blocks marked `0xfacef00d` from here to `0x1008ba38` (the end of segment 1); not task stacks |
-| `0x1008aa38` | block area | H | `0x1008aa38..0x1008ba38`, four 1 KB blocks; start and end held at `0x10082b10` / `0x10082b14` |
-| `0x1008ba38` | segment-1 tail | H | free to `0x10092000` (see above) |
-| `0x282c574c` | boot state | H | reset mode word; bit getters `0x28114a20` (Globals), `0x28114a30`, `0x28114a40`, `0x28114a50`, `0x28114a60`, `0x28114a70`, `0x28114aac` |
-| `0x28115688` | boot state set-up | H | inside the boot `0x2811525c`: clear, footswitch bits, then the boot flag |
-| `0x2808c034` | key held at boot | H | `(key code)` -> non-zero while held |
-| `0x28110aac` | boot request read | H | the persistent boot request (a 1-file store; `demoMode.c` in the firmware's file names, but used only for this), written by `0x28110b60`, deleted at boot by `0x28110c1c` |
-| `0x28114acc` | reset message | H | the text shown for each reset value |
+- Which physical footswitch each scan index is: on the unit, hold one footswitch and read the word `0x28175ad4`
+  (4 bytes); the bit k that is set is that switch's scan index (key `0x20 + k`). Repeat for each switch.

@@ -4,6 +4,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([dsp_c
 
 | Address | Name | | What |
 |---|---|---|---|
+| `sw:00124204` | fault_stop | H | Interrupts off (MODE1 IRPTEN clear), DM 0xC3B9A = R15 (every caller loads R15 = its PC), zero DM 0xC74E0 (0x4E0), {0xDEADBEEF, R15} at DM 0xC62E2 and 0xC63E2, hang |
 | `sw:0012632e` | graph_render | H | Saves the caller's whole register file (sw:1254EB/1255E1), walks the root member table's active render list (+7 base, +8 count) via sw:126373, restores |
 | `sw:00126373` | render_list_run | H | DO loop over render-entry pointers (I7 circular, L7 = count): I15=E\[3\], I0=E\[4\], I8=E\[5\], I1=E\[6\], I2=E\[7\], I3=E; CALL (M15,I15) with M15=0 |
 | `sw:001263a0` | render_composite (0x8CBE0) | H | Process routine of every composite: pushes loop state and its I1/I2 on the PM stack at DM 0xE387F, runs the child's active list, pops |
@@ -18,6 +19,8 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([dsp_c
 | `sw:0012a04e` | prim822_process | H | 0x822's ISA kernel (process 0x8E01A); uses DM 0xE3FC8 / 0xE3FD4 as scratch |
 | `sw:0012c088` | prim9c51_process | H | Primitive 0x9C51 (stock stereo \[0,1>0,1\], registry 0x2005C8) process 0x8EAD8: veneer -> C sw:17BFB7 |
 | `sw:0012c3a9` | sem_pend | H | Kernel: block until count > 0, then count--. No time argument. |
+| `sw:0012c5ec` | thread_init | H | Fills TCB words 2..0xB and the initial PM/DM stack frame for a new thread |
+| `sw:0012c679` | thread_create | H | (tcb, entry, prio, arg on stack): tcb\[0\] = prio, tcb\[8\] = entry, tcb\[1\] = arg, then sw:12C5EC sets up the 12-word TCB and stack |
 | `sw:0013b65c` | prim9c51_dsp | H | Channel loop c = 0..inst\[2\]-1 over in + c*inst\[0\] and out + c*inst\[0\] (channel k at +16k); init sets 16 and 2 (M) |
 | `sw:0017461e` | dsp_main | H | Start-up calls (app init 60B846; last, sw:124405 clears FLAGS bit 6, a flag pin), then the background idle-measurement loop at sw:17470C |
 | `sw:00175941` | cond_wait | H | waiters++, unmask, sem pend, re-mask. No timeout. |
@@ -39,11 +42,16 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([dsp_c
 | `sw:00176ef4` | msp_flush | H | vtbl\[3\]: arg 0: queue the tx job if data is pending, no wait (used by host loop and notify). Arg != 0: wait until nothing is pending. |
 | `sw:001770cf` | defq_push | H | Adds a deferred record with interrupts masked only (no mutex); returns -9 when full. Producers never wait. |
 | `sw:0017719d` | defq_dispatch | H | Drains the deferred queue (9-word records) under the queue mutex and listener mutex DM 0xC7356; calls the record callback and every listener on {e0,e1,e2}. |
+| `sw:00177ccd` | dsp_evt_tempoBracket | H | listener for {4,0,2}: DM 0xC74A1 = (value != 0) |
+| `sw:00177ced` | dsp_evt_killFlag | H | listener for {4,0,3}: DM 0xC74A0 = (value != 0); no poster found |
 | `sw:00177d05` | get_flag_c74a0 | H | Returns DM 0xC74A0 (type 0x21 sub 0x0F flag) |
+| `sw:00177d1d` | audio_dma_cb | H | Posts semaphore DM 0xC74D4 (sem_post sw:12C40C); registered twice in sw:60B27E |
+| `sw:00177d2d` | audio_frame_loop | H | Pend DM 0xC74D4, lock DM 0x9DA73; variant by DM 0xC7360; graph_render only when DM 0xC74C4 (root) and DM 0xC74A2 are non-zero; always counts blocks in DM 0xC7EA1/2 and ... |
 | `sw:00177f42` | msg_read_payload | H | (stream, len, hdrbuf, nhdr, tailbuf, maxtail): reads nhdr words into hdrbuf and the remaining len-nhdr words into tailbuf; error -42 if len > nhdr+maxtail (rest ... |
 | `sw:00177fdb` | notify_output_cb | H | Listener callback: lock 0xC7FE3; drop if tx ring free < n+4; else write {DM 0xC7EB2, n+2, key, outputId} + n values, flush(0); short write -> fault stop 124204. |
 | `sw:001780a8` | host_msg_loop | H | Host thread (prio 0x55): accept, hello word 0x7D65EAE5, then per message: read 2-word header, run handler, lock DM 0xC7FE3, write reply {token, status, data}, flush(0) ... |
 | `sw:001781f3` | msg01_load_graph_into_slot | H | {slot} + stream into buffer 0x21CD06 (max 0x7A612 words) -> api_load_graph(stream,n,sel=0): mem_init (ALL heaps reset), parse description into DM 0x96753, clear DM ... |
+| `sw:0017825f` | msg02_reinstantiate_slot | H | {slot, x}: ready = 0; api_reinstantiate; ready = 1. slot_obj is not rewritten (the root always sits at DM 0x297318) |
 | `sw:001782de` | msg03_apply_class_blob | H | {slot} + blob into 0xED9000 (max 0xD4FB words); needs an existing slot object (made by 0x18/0x01/0x04); ready=0; api_apply_class_blob(blob,obj,n): blob word0 must be 3 ... |
 | `sw:0017835c` | msg04_bind_member_slot | H | {parentSlot, memberIdx (1-based), newSlot}: slot_obj\[newSlot\] = member memberIdx of the parent object (obj+0x1D member table, 8-word entries, entry+2 = object) ... |
 | `sw:001783ed` | msg05_set_param | H | {slot, param} + value (<=0x40 words on the stack, else buffer 0x12E6CFC up to 0x1000): slot must be ready; obj_set_param(obj,param,value): class setter (17A762) if the ... |
@@ -62,22 +70,44 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([dsp_c
 | `sw:00178cc7` | msg28_set_param_batch | H | {n} then n x {slot, param, value}: under api_lock, each entry with a valid ready slot goes to api_set_param (same path as 0x05, 1-word value); invalid slots are skipped ... |
 | `sw:00178e2e` | sub84_set_tempo | H | DM 0xC7FFF = value; posts deferred event {4,0,1} on the queue at 0xE3CA4 |
 | `sw:00178e9e` | graph_parse | H | (see the note) |
+| `sw:00179205` | control_thread | H | Thread prio 0x58 (TCB DM 0xC74AF): pends DM 0xC74C7, runs sw:16F3F8 / sw:173930 work |
+| `sw:001792b3` | is_root | H | Returns 1 when obj == DM 0x9DA4A |
 | `sw:001792c5` | obj_bind_primitive | H | Looks the type up in trie DM 0x9DA51; obj\[0x1F..0x22\] = record +1..+4 (0 -> no-op sw:1792BF), obj\[0x23\] = +5 (process); calls obj\[0x1F\](obj). Composite ids go to ... |
 | `sw:00179393` | obj_refresh_entries | H | For every parent render entry holding this object: routine = obj\[0x23\], I0/I8 = obj DM/PM base (0 if empty); composites get 0x8CBE0 |
-| `sw:001794d2` | composite_rebuild_list | H | Builds the next active render list from enabled members (sw:1790C7), swaps it in under mutex DM 0x9DA73; calls obj\[0x21\] (reset hook) for each disabled primitive member |
+| `sw:001794d2` | composite_rebuild_list | H | Builds the next list in member table +9/+10, then under DM 0x9DA73 swaps it with the active list +7/+8 (H7/H8 alternate roles) |
 | `sw:00179615` | obj_instantiate_composite | H | Marks composite (obj\[0x1B\] bit0), resets each sub-heap cursor to its base, clears only the H5 record range, builds members (1796F2) and the render list (1794D2) ... |
+| `sw:001796f2` | obj_instantiate_members | H | Heap use per member record: +13 DM->H0, +14 PM->H1, +15 SDRAM->H2 (1K-aligned), +16 x16->H3, +17 x8->H4 / x37->H5 / x1->H7 / x1->H8, +18 x6->H6; heap k is object words ... |
 | `sw:00179dd8` | obj_route_member | H | with a's n_in/n_out, b's entry gets zero_outputs, then b's entry object = a's object and its entries are refreshed: position b runs a's object with b's buffers |
-| `sw:0017a099` | mem_init | H | Registers 5 small pools 0x96754..0x96BA4 (table DM 0x96748: 5 bases, 5 sizes) at DM 0x9DA20, then 9 heaps {base,end,cur} at DM 0x9DA2F..0x9DA49, zero-fills each ... |
+| `sw:0017a099` | mem_init | H | Zero-fills the 5 buffer pools and all 9 heaps (H2 = 0xBAF000 SDRAM words) on every graph load; root object = first H5 record (DM 0x297318), root member table from H3 ... |
 | `sw:0017a3e1` | id_trie_lookup | H | 16-way nibble trie lookup (table, id) -> record pointer; used for primitives (DM 0x9DA51) and ops (DM 0xC7FE9) |
+| `sw:0017a651` | opnode_create | H | Looks an id up in the second trie (DM 0xC7FE9), copies record +1..+6 into an 11-word node (+3..+8), calls record +5; called from sw:17B092 during api_apply_class_blob ... |
 | `sw:0017b300` | sdram_pools_init | H | Clears and registers 6 more SDRAM pools at DM 0xE39FB.. ({base,end,cur}): 0x12E7D2A..0x135DF30 (+0x2E words at 0x12E7CFC); highest statically used SDRAM address 0x135DF2F |
+| `sw:0017b537` | dsp_postTempoBracketOff | H | sub 0x10 with 0: posts deferred event {4, 0, 2, value} to the queue DM 0xE3CA4 under the API lock |
+| `sw:0017b57d` | dsp_postTap | H | sub 0x11: posts {4, 0, 4, 0} |
+| `sw:0017b608` | api_reinstantiate | H | Under API lock DM 0xE3C9E: root -> drain deferred queue, sw:60B11C(x - 0x600000 + 1) (x - 0x600000 < 0 -> -0xC56E); else sw:179EAC(obj, x) |
 | `sw:0017bb1a` | api_apply_class_blob | H | First check: blob word 0 must be 3 (else error); then flag bits of word 1 select the relocation pass |
 | `sw:0017be25` | event_thread | H | Thread prio 8 (created in dsp_app_init 60B892): pend sem DM 0xE3CBF, lock API lock DM 0xE3C9E, defq_dispatch(0xE3CA4), a second queue DM 0xE3CB2 (17753A), unlock, repeat. |
 | `sw:0017bfb7` | prim9c51_process_c | H | (in, out, obj): instance DM\[3\] = in, DM\[4\] = out, calls sw:13B65C(instance) |
-| `sw:006093a8` | hostlink_accept | H | (was hostlink_open) Resets both rings, waits on the condition for a SYN (state 1), sets own receive limit obj+0x6F = 4 x rx free, state 3, queues SYN-ACK. |
+| `sw:00600c78` | cfg_stage_set | H | (id, valueptr): id 0/1/2 -> DM 0x212B10/11/12 (staged samples-per-block, block period, channels); id 3 no-op; returns 0 |
+| `sw:00601093` | inst_cfg_build | H | (config): zero-fills instance DM\[0..0x80\], DM\[0\] = staged 16, DM\[1\] = staged 1/3000, DM\[2\] = staged channels, DM\[0x2C\] = 0x90; then resets staging to 16 ... |
+| `sw:006093a8` | hostlink_accept | H | Resets both rings, waits on the condition for a SYN (state 1), sets own receive limit obj+0x6F = 4 x rx free, state 3, queues SYN-ACK. |
 | `sw:00609578` | hostlink_init | H | MsgStreamPort init (DSP copy of PODPlay MsgStreamPort.c): rx ring obj+0x10, tx ring obj+0x18, condition obj+1, vtable DM 0xC6872, lower-link client obj+8 with event ... |
+| `sw:00609daf` | dsp_strap_read | H | At start (from dsp_main): DM 0xC7360 = bit 13 of IOP 0x1C31 (most likely DPI pin status) as 0/1 |
+| `sw:00609dea` | dit_disable | H | Clears bit 0 (DIT_EN) of IOP 0x24A0: S/PDIF transmitter off (sub 0x81) |
+| `sw:00609dfa` | dit_enable | H | Sets bit 0 (DIT_EN) of IOP 0x24A0: S/PDIF transmitter on (subs 0x80, 0x82) |
+| `sw:00609e0a` | dit_set_consumer | H | Consumer format: DITCTL top bytes 0x04/0x04 (status byte 0), IEC 60958 rate code from DM 0xC736E (44.1k 0, 48k 2, 88.2k 8, 96k 0xA, 192k 0xE) into status byte 3 of IOP ... |
+| `sw:00609f27` | dit_set_professional | H | Professional (AES3) format: DITCTL top bytes 0x05/0x05, 0x2CC0 to 0x24A1/0x24A2, 0x9E0000 to 0x24D8/0x24DE; DM 0xC736D = 1 |
+| `sw:0060b0aa` | sub82_test_pattern | H | If DM 0xC7360 == 1: writes a walking-one pattern (bit 31 down to bit 8, repeating) to both channels of 0x60 stereo pairs at *DM 0xC74DE. Does not write DM 0xC7360 |
+| `sw:0060b11c` | root_rebuild | H | (sel, &out): clears DM 0xC74C4 under the graph lock, zero DM 0xC74E0 (0x4E0), sets bits 0,1 of DM 0xC487D, sw:17A2BC(sel) builds the root, stores it in DM 0xC74C4 and ... |
 | `sw:0060b534` | host_thread_setup | H | Clears slot tables, creates the host thread (entry 1780A8, prio 0x55, TCB DM 0xC7EA5), inits mutex 0xC7FE3, builds link object 0xC7F62 (609578, buf 0xED7000, 0x1000 + ... |
 | `sw:0060b6c1` | prim_registry_init | H | Inits trie DM 0x9DA51 (nodes from 0x200910) and inserts the first 0xCA = 202 records at 0x200000 (count at sw:60B6CF: R2 = 0x650), then mem_init |
 | `sw:0060b7b4` | id_trie_insert | H | Inserts (id, record) into a nibble trie, allocating 0x20-word nodes |
+| `sw:0060ba63` | prim822_mode12 | H | 0x822 mode-12 routine (VISA); uses scratch DM 0xE3FC8 / 0xE3FD4 with helper sw:60B938 |
+| `sw:0060bab8` | prim822_mode13 | H | 0x822 mode-13 routine (VISA); same scratch use |
 | `sw:00613387` | prim822_set_param | H | Stomp 0x611DDD role (registry +4, obj\[0x22\]): (pid, valueptr, obj): pid 5..0x90 -> DM\[pid\], DM\[3\]=1; pid 2..4 -> DM\[0..2\] (+PM\[0..2\] when DM 0xC74A0 set); pid ... |
 | `sw:0061343a` | prim822_init | H | Stomp 0x611E90 role. Clears DM\[0..0x90\], PM\[0..0xC\] (fixed sizes), DM\[3\]=1, DM\[4\]=0, and global scratch DM 0xE3FC8 (12) and 0xE3FD4 (10) |
 | `sw:0061349e` | prim822_reset | H | Stomp 0x611EF4 role (registry +3, obj\[0x21\]). Clears PM\[3..12\]; called while the member is disabled at each list rebuild |
+| `sw:00616804` | prim9c51_init | H | 0x9C51 init: stages 16, 1/3000, 2 and builds the instance via sw:601093 (DM block = obj\[0\]) |
+| `sw:0061ad31` | pmapOp54_bind | H | registers callback sw:0061ac35 for {4,0,1} (tempo set by sub 0x84); op 0x54 is used by 73 models (delays) |
+| `sw:0061ad92` | pmapOp55_bind | H | registers callback sw:0061ac9f for {4,0,1}; op 0x55 is used by 83 models (choruses, other modulation) |
+| `sw:0061af4c` | pmapOp16_17_bind | H | bind code of parameter-map ops 0x16 / 0x17 (registry fields 0x61b0ba / 0x61b0d0): registers callback sw:0061af33 for event {4,0,4} (tap) |

@@ -27,13 +27,18 @@ the store's repair path (shown in emulation, 2026-12-01).
   Read `0x28112338`, write `0x28112498` (clamps at M), seek `0x281123ec`, close/commit `0x28112290`, abort
   `0x28112568`, size `0x281128b8`, tag (the newest header's CRC) `0x28112918`, delete `0x281127fc`, format
   `0x2811271c`. Open checks both headers (`0x28111dac`) and repairs a bad one (see below). A store object is 0x7C
-  bytes and a handle 0x58; at most 5 writers can be open per store. Open keeps the header records in static RAM.
-  [verified offline, emulated] Size and tag also run the header check and repair, so a size query can write.
+  bytes and a handle 0x58; at most 5 writers can be open per store. Each store object keeps its own lock bytes
+  (the array at `+0x1C`). Open keeps the header records in static RAM. [verified offline, emulated] Size and tag
+  also run the header check and repair, so a size query can write.
 - **Calling context for patch code.** [verified offline] The store code has no lock of its own and keeps open
   state in static RAM. The stock callers are the boot, the USB editor and librarian handlers, and UI handlers,
-  each holding only its own store's mutex around the store calls. [inferred] So patch code should run in a task,
-  never an ISR, and hold the owning store's mutex from open to close. The safe choice is the editor session task,
-  holding the IR mutex `0x2818f8b8` when touching IR slots.
+  each holding only its own store's mutex around the store calls. A mutex lock taken in an interrupt returns -1
+  without locking (kernel.md). So patch code must run in a task, never an ISR, and hold the owning store's mutex
+  from open to close. The safe choice is the editor session task, holding the IR mutex `0x2818f8b8` when touching
+  IR slots.
+- **Window reads.** [verified offline] The eMMC stream reader (`0x100043bc`) reads through a window; a read that
+  ends exactly at the window's end also loads the next window. Keep the end of data a stream reads below a window
+  boundary rather than equal to it (pictures.md has the 16 MiB picture window).
 - **eMMC map of every store.** [verified offline] Every store set-up call in the firmware was resolved. "Bytes per
   copy" is M, the largest file:
 
@@ -71,10 +76,12 @@ the store's repair path (shown in emulation, 2026-12-01).
 - **Store registry and backup.** [verified offline] Stores register by name in a 10-entry registry (`0x281c500c`).
   [verified on a unit] The registry holds 0 Globals, 1 IR, 2 Presets, 3 Raw Presets, 4 Factory Presets,
   5 Setlists, 6 Factory Setlists (7-9 empty); the file counts read back as 8, 128, 1026, 1026 and 8, and stores 4
-  and 6 are refused with -46. Globals file 3 read back as the eight setlist names. [verified offline] The librarian's backup commands work on it: 0x69 lists the store names,
-  0x6a streams every file of a store, 0x6b one file, 0x6c gives a store's name and file count. Only stores 0-3 and
-  5 (the user stores) are allowed. USB service 1 (`usbFileManager.c`, `0x280eac14`) is a byte-command file manager
-  over the same registry: list stores, open, read or write in chunks, close, sizes and geometry.
+  and 6 are refused with -46. Globals file 3 read back as the eight setlist names. [verified offline] The
+  librarian's backup commands work on it: 0x69 lists the store names, 0x6a streams every file of a store, 0x6b one
+  file, 0x6c gives a store's name and file count. Only stores 0-3 and 5 (the user stores) are allowed. USB service 1
+  (`usbFileManager.c`, `0x280eac14`) is a byte-command file manager over the same registry: list stores, open,
+  read or write in chunks, close and commit, sizes, a whole-store dump and the store geometry (base sector, sectors
+  per file, file count, bytes per copy). Its writes go straight to the store (editor_protocol.md has the commands).
 
 ## What the stores hold
 
@@ -95,43 +102,60 @@ the store's repair path (shown in emulation, 2026-12-01).
   12-byte index file per slot `{u32 @+0 (key 0x7d), u32 @+4 (key 0x7c), u16 flag @+8 (key 0x7b)}` decides which
   store a slot number uses, so it adds no slots. Most IR functions test the flag (`0x2810759c`); the slot-used test
   `0x2809b8dc` uses the +4 field instead. Exporting such a slot is refused. Presets have the same arrangement.
-- **How presets find IRs.** [verified offline] The preset file index is setlist x 128 + preset; a preset file is
-  msgpack that starts with the short tag `l6-helix`. An IR block stores a 1-based slot number and the MD5 of the
-  IR's samples (dual-IR blocks store two of each). On load, if that slot's MD5 differs, all slots are searched for
-  the MD5 and the block is pointed at the slot that has it; if none has it, the stored slot is kept. A
-  preset-level MD5 list (a numbered section of the file) is remapped the same way. A stored preset is not
-  rewritten for an IR move; after an import or a delete, only the current preset is remapped (the loader does rewrite
-  a stored file in a few other cases, see [preset_format.md](preset_format.md)). So a moved IR is followed, and a
-  deleted one leaves the block on an empty slot.
+- **Which file a preset slot uses.** [verified offline] A setlist's file holds its slot list: 128 entries of
+  `{u32 preset file index, 32-byte name}`. `0x28106104` reads the current setlist's list into the preset manager
+  (`0x281e8f58` + 0x1D0, so the entries start at `0x281e9128`); moving or swapping presets permutes the file
+  indexes instead of moving files. [verified on a unit: a memory dump] On one unit a run of slots in setlist 0
+  pointed at the next file up and two neighbouring slots were swapped. So a tool must take a slot's file index from
+  the setlist's list (editor command 0x01 or 0x0E, or the setlist file); never assume setlist x 128 + slot.
+- **How presets find IRs.** [verified offline] A preset file is msgpack that starts with the short tag `l6-helix`.
+  An IR block stores a 1-based slot number and the MD5 of the IR's samples (dual-IR blocks store two of each). On
+  load, if that slot's MD5 differs, all slots are searched for the MD5 and the block is pointed at the slot that has
+  it; if none has it, the stored slot is kept. A preset-level MD5 list (a numbered section of the file) is remapped
+  the same way. A stored preset is not rewritten for an IR move; after an import or a delete, only the current
+  preset is remapped (the loader does rewrite a stored file in a few other cases, see
+  [preset_format.md](preset_format.md)). So a moved IR is followed, and a deleted one leaves the block on an empty
+  slot.
   - [verified on a unit] A NAM block selects its capture with its first parameter, a slot from 1 to 128 stepped by
     knob 1. The IR/NAM filter (PR #37) relies on this.
-  - [inferred] No MD5 is saved for non-IR blocks, so NAM presets follow the slot number only, and moving a capture
-    breaks them.
+  - [verified offline] Only the IR block kinds 0x13-0x15 get the MD5 key (body key 0x1B, preset_format.md), so NAM
+    presets follow the slot number only, and moving a capture breaks them.
 - **Globals files.** [verified offline] 8 files at 0x1ec82 (set-up `0x280fa034`). Files 0, 1, 2, 4 and 5 are
   msgpack: a one-entry map from a set number to a list of `{id: value}` entries, read by `0x280fa8e8` and written
-  by `0x280fa4cc`. File 3 is written separately, as a name list:
-  - file 0: ids 0xbe..0xcb (14 entries);
-  - file 1: the Global Settings values, ids 0..0x88;
-  - file 2: ids 0x96..0xa4 (15 entries);
+  by the shared writer `0x280fa4cc(file)`. The set numbers are those of editor commands 0x55 / 0x56. File 3 is
+  written separately, as a name list:
+  - file 0 (set 1): the Global EQ, ids 0xbe..0xcb (14 entries; written through `0x280fa730`; editor_protocol.md has
+    which id is which);
+  - file 1 (set 2): the Global Settings values, ids 0..0x88;
+  - file 2 (set 0): ids 0x96..0xa4 (15 entries), the I/O settings: mic input low cut, USB input 1/2 trim and
+    destination, return type, amp / cab link, volume knob target, headphones monitor, the re-amp sources of USB 7
+    and 8, digital output level; 0x97, 0x98, 0x9d, 0xa2 and 0xa3 have no label (0x9d is a float 0..1);
   - file 3: the names of the 8 setlists (8 x 16 bytes, rewritten by the setlist rename `0x28105538`). This is why
     it survives a Globals reset and is restored from factory entry 13 together with the setlists. Editor command
     0x00 streams it.
-  - file 4: 11 model-list records;
-  - file 5: ids 0xfa..0x17d (132 entries);
+  - file 4 (set 3): 11 model-list records;
+  - file 5 (set 4): ids 0xfa..0x17d (132 entries), the Powercab and DT25 / DT50 settings (peripherals.md): 0xfa..0x143
+    Powercab, 0x144..0x17b DT25 / DT50, 0x17c and 0x17d the speaker and DT selections;
   - files 6 and 7: nothing writes them.
 
-  Two store objects (`0x281db6bc` and `0x281e8f60`) are set up over the same sectors with separate lock arrays.
-  [inferred] So their file locks do not protect each other. [verified on a unit] The repo's settings framework
-  (PR #38) carries its settings across an install and a power cycle on top of file 1.
+  The stores behind the 0x96.. and 0xbe.. sets are `0x284e66fc` and `0x284e6990`: records of 0x2c bytes, `+0` the DSP
+  parameter id the setting drives, `+4` the typed value, `+0x20` min, `+0x24` max, `+0x28` default
+  (global_settings.md has the main store). Two store objects (`0x281db6bc` and `0x281e8f60`, the second set up by
+  `0x28106000` for the preset manager) are set up over the same Globals sectors, each with its own lock bytes, so
+  their file locks do not protect each other. [verified on a unit] The repo's settings framework (PR #38) carries
+  its settings across an install and a power cycle on top of file 1.
 - **appGlobalParams.** [verified offline] A binary backup of the Globals settings, set up by `0x280fb364` (store
   object `0x281db738`). File 0 copies Global Settings (`0x280fb38c`), file 1 the 0x96.. set (`0x280fb47c`), each as
   a count, a table of `{u16 id, u32 offset}` entries and fixed-size records (0x28 and 0x2c bytes). It is read
-  (`0x280fb568`) only when the msgpack read of the Globals file fails. [inferred] A deferred save (`0x2814f14c`)
-  writes each changed Globals file and mirrors file 1 and the 0x96.. set into this store; its task was not traced.
+  (`0x280fb568`) only when the msgpack read of the Globals file fails. A deferred save (`0x2814f14c`) writes each
+  changed Globals file and mirrors file 1 and the 0x96.. set into this store; it runs from a class-3 tick listener
+  (`0x2814f25c`) when that listener's counter reaches 300.
 - **User model defaults (both "model list" stores).** [verified offline] Both stores hold user model defaults,
   0x122-byte block records, set up by `0x28126dd4`: A (0x1a0d0d) has one record per model id (0x341 models); B
-  (0x2a377e) has records for two-model blocks, indexed through a table at `0x283c6ae8`. They are rebuilt when empty
-  and on reset bits 13 or 18. Editor commands 0x6d / 0x6e / 0x6f read, write and reset one model's record.
+  (0x2a377e) has records for two-model blocks, indexed through a table at `0x283c6ae8`. A model with no saved
+  default holds an empty record (kind 8). They are rebuilt when empty and on reset bits 13 or 18. Editor commands
+  0x6d / 0x6e / 0x6f read, write and reset one model's record, through the same writers as the unit's own save and
+  restore of a model default.
 - **Favorites.** [verified offline] One file of up to 128 records of 0x150 bytes, rebuilt empty by `0x280b2e8c`.
 - **Boot request (pending reset).** [verified offline] The 1-file store at 0x2a3677 (`demoMode.c` in the file
   names, but not a demo mode). At boot `0x28110aac` reads it; if set, the reset word becomes its value << 8 and the
@@ -143,18 +167,21 @@ the store's repair path (shown in emulation, 2026-12-01).
 
 - **The reset word.** [verified offline] The reset word `0x282c574c` is built in the boot at `0x28115688` and
   acted on in preset start-up (`0x281053bc`); the Globals reset runs earlier, in app start-up. It is built from
-  footswitches held at power-on (switch bits read with `0x2808c034`):
+  footswitches held at power-on. Key `0x20 + k` is footswitch scan index k: `0x2808c034(key)` tests a bit of
+  `0x28175ad0`, and the footswitch scan `0x2808b7e0` writes the word `0x28175ad4` (memory.md):
 
-  | Switch bits held | Reset word | Bits |
+  | Keys held | Reset word | Bits |
   |---|---|---|
   | 0x24 + 0x25 | 0x100 | 8 |
   | 0x26 + 0x27 | 0x600 | 9, 10 |
   | 0x27 + 0x28 | 0xe00 | 9, 10, 11 |
   | 0x28 + 0x29 | 0xc0f00 | 8-11, 18, 19 |
   | 0x24 + 0x2b | 0x2000 | 13 |
+  | 0x25 + 0x2b | 0x20000 | 17 |
 
   An empty Globals file 3 adds 0xf00. A pending boot request (above) overrides the switches. The footswitch
-  globals reset and an install both give 0x100. [verified on a unit] An install resets Global Settings.
+  globals reset and an install both give 0x100. [verified on a unit] An install resets Global Settings. The boot's
+  reset message (`0x28114acc`) also has texts for the values 0x700, 0x110 and 0x10.
 - **What each bit does.** [verified offline]
   - 8: Globals reset. Deletes Globals files 0-2 and 4-7 and keeps file 3 (the setlist names).
   - 9: restores Setlists and Globals file 3 from the factory images.
@@ -168,6 +195,9 @@ the store's repair path (shown in emulation, 2026-12-01).
     (`0x28114a80`) runs once at the end of the reset handler and the result is unused, so in 3.80 it only shows
     the boot message.
   - 16: clears the current preset (`0x28114a90`, used by app start-up).
+  - 17: requested update mode (a boot request of 0x200 or the keys above): the boot tests it at `0x2811576a`
+    before any DSP entry is opened and runs the updater ([update_and_boot.md](update_and_boot.md)); it wipes
+    nothing.
   - 18: rebuilds the user model defaults (both stores) only (`0x28114aac`).
   - 19: rebuilds Favorites (`0x28114abc`).
 
@@ -209,8 +239,8 @@ flowchart TD
   header is a valid copy of the file's own good header. The data is IR 1's complete file, with its own matching
   sum and MD5, whenever IR 1 has the same length as the damaged file; every 2048-sample NAM capture is 8704
   bytes, so for NAM captures it always does. The boot's sum check passes and the MD5 is recomputed from the
-  copied samples. [inferred] A preset that used the lost IR keeps pointing at that slot (its stored MD5 is found
-  nowhere) and plays IR 1; NAM blocks follow the slot number only, so they play IR 1 too.
+  copied samples. A preset that used the lost IR keeps pointing at that slot (its stored MD5 is found nowhere, and
+  the stored slot is kept) and plays IR 1; NAM blocks follow the slot number only, so they play IR 1 too.
 - **The fix (2 bytes).** [verified offline, emulated] At `0x28111eb0`, inside the header check, the instruction
   that loads the repair's source sector reads the store object's base sector (the store at +8, which is file 0's
   slot). Changing it to read the start sector held in the damaged file's handle (the handle at +4, which is that
@@ -223,15 +253,20 @@ flowchart TD
 
 ## Open questions
 
-- What the two extra preset files (1024 and 1025) are for. No stock code computes these indices, and both read back
-  empty on one unit [verified on a unit]; a unit with a long history might show otherwise.
-- Which physical switch each switch bit 0x20..0x2b is, and what reset bit 17 does: a static read of the key scan,
-  or a power-on test.
-- What the Globals sets 0x96.., 0xbe.. and 0xfa.. hold: an HX Edit USB capture while changing settings.
+- What the two extra preset files (1024 and 1025) are for. No stock code computes these indexes, and both read
+  back empty on one unit [verified on a unit]. Unit check: select each setlist in turn on the unit and read
+  `0x281e9128`, 0x1200 bytes (128 entries of 0x24 bytes); the u32 at +0 of each entry is that slot's file index. A
+  value 0x400 or 0x401 shows a slot using file 1024 or 1025; none in all 8 setlists means they are unused spares.
+- Which physical footswitch each scan index k (key `0x20 + k`) is: hold one footswitch on the unit and read the
+  word `0x28175ad4` (4 bytes); the bit that is set is that switch's index (memory.md).
+- Where FOCUS11's write ended: the arithmetic gives slot index 117, the loss reached slot 119 (1-based); the exact
+  end sector of that install's Entry 9 write would settle it.
 - Whether an eMMC sector write is atomic on power loss (a slot's first sector holds both headers and copy 0's
-  start). The emulation cut only between whole sectors.
-- The repair fix on real hardware: a scratch store in the unused range (write file 3 into copy 0, cut the power
-  before close, reopen) would show the stock fault and then the fix, without touching user data.
+  start): the eMMC's datasheet. The emulation cut only between whole sectors.
+- Whether a future official firmware uses the unused range: only that firmware's store set-up calls can tell.
+- The repair fix, and a store added in the unused range, on real hardware: a scratch store there (write file 3
+  into copy 0, cut the power before close, reopen) would show the stock fault and then the fix without touching
+  user data. This needs a write test, outside read-only checks.
 
 ## Addresses
 
@@ -239,16 +274,19 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 
 | Address | Name | | What |
 |---|---|---|---|
-| `0x2808c034` | switch_isHeld | M | bit n (< 64) of a 64-bit switch bitmap; used for the boot key combos; which physical switch is bit n not traced |
+| `0x100043bc` | emmc_stream_read | H | a read that reaches the window end exactly also loads the next window (moves the window) |
+| `0x2808b7e0` | ui_scanFootswitches | H | 13 switches, posts class 1 codes 0x20+k (1 press,2 rel,3 rel-before-hold,5 hold) |
+| `0x2808c034` | ui_isKeyDown | H | bit 'code' of 0x28175ad0; footswitch scan writes word 0x28175ad4 (codes 0x20+k) |
 | `0x2809b8dc` | ir_slotUsed | H | (slot0) -> file present |
 | `0x2809bf18` | irStore_write | H | emulated import: copy 1 first (seq 1), MD5 correct; wrong checksum -> raise -3, nothing written, returns 0 |
 | `0x2809c0d0` | ir_loadAll | H | boot: fills RAM table 0x2818f8c0 (128 x 0x70) |
 | `0x2809c1a8` | ir_init | H | emulated on a fake eMMC: rjfs_init + boot loop; every occupied IR file is rewritten each boot (seq +1, other copy) and sent to both DSPs |
 | `0x280b2e8c` | favorites_rebuild | H | opens Favorites file 0 mode 1 and writes 128 empty 0x150-byte records (+0x2c = 8, ff ff ff ff) |
-| `0x280eac14` | svc1_usbFileManager | H | service 1 (usbFileManager.c): byte commands over the store registry: 0x20/0x40/0x05/0x90 mode, 0 size, 1 open (store byte 5, file byte 1), 2 list stores, 3 read/write ... |
+| `0x280eac14` | svc1_usbFileManager | H | commands 0,1,2,3,4,0x10,0x80 + modes 0x20/0x40/5/0x90 (see findings A2) |
 | `0x280f12fc` | lib_validateIrImport | H | (see the note) |
 | `0x280fa034` | globals_init | H | rjfs_init(0x281db6bc, locks, 0x10, 0x1ec82, 0xa0, 0x14) + register "Globals" |
-| `0x280fa4cc` | globals_writeFile | H | (file) msgpack writer: file 0 = set 1 (ids 0xbe..0xcb, 14), 1 = set 2 Global Settings (ids 0..0x88, g_settings_main), 2 = set 0 (ids 0x96..0xa4, 15), 4 = set 3 (11 ... |
+| `0x280fa4cc` | globals_writeFile | H | (n) shared Globals writer; n 0 = Global EQ (byte 01 + map of 14, ids 0xbe..0xcb), 2 = ids 0x96..0xa4, 5 = ids 0xfa..0x17d (byte 04 + map16 132), 3 nothing |
+| `0x280fa730` | globals_writeFile0 | H | tail call 0x280fa4cc(0): saves the Global EQ store |
 | `0x280fa8e8` | globals_readFile | H | (file): opens Globals file n (fs 0x281db6bc, inits on demand), reads it whole, msgpack-parses a 1-entry map {set: \[{id: value}...\]} and applies it (0x280fa79c) |
 | `0x280fb364` | globalParams_init | H | rjfs_init(0x281db738, locks, 0x10, 0x22174a, 0xa0, 0x28): 4 files |
 | `0x280fb38c` | globalParams_writeFile0 | H | file 0 = u8 count (4 B), count x {u16 id, u32 offset} (8 B), records of 0x28 at 0x644; written with g_settings_main (0x89 records) |
@@ -256,6 +294,8 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280fb568` | globalParams_readFile | H | (file): reads the index and applies each record via appGlobalParams_28150914(core, id \[+0x96 for file 1\], rec); used only as a fallback when the msgpack Globals read ... |
 | `0x281053bc` | presetMgmt_bootResetHandler | H | acts on reset word 0x282c574c |
 | `0x28105538` | setlist_rename | H | (setlist, name): changes the 16-char name (8 entries, table +0xb4, 8th at +0x1b0) and rewrites the name list (8 x 16 B) into Globals file 3 |
+| `0x28106000` | presetMgmt_init | H | Globals fs, preset stores, setlists, boot reset handler |
+| `0x28106104` | setlist_reloadCurrent | H | reads the current setlist file list (128 x {u32 file, name\[32\]}) into 0x281e8f58+0x1d0; resets order; event 0x100 |
 | `0x2810759c` | irMarket_isMarketSlot | H | u16 flag at +8 of the slot's 12-byte marketplace index file (key 0x7b), from an in-RAM bitmap once scanned (0x28102974) |
 | `0x28110aac` | bootFlag_read | H | persistent boot request (demoMode.c, 1-file store 0x2a3677): read at boot -> reset word = value << 8, then deleted (0x28110c1c); set by editor cmd 79 (value) / cmd 0x57 ... |
 | `0x28111dac` | rjfs_openSlotCheckHeaders | H | opens the slot stream, CRC-checks both 12-byte headers; one bad -> copies the good header over it and copies len bytes of data into the bad copy; BUG confirmed by ... |
@@ -277,9 +317,13 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x28114a90` | resetMode_clearCurrentPreset | H | bit 16 ("Clearing current Preset...", 0x10000); called by app_init2 0x280938ee |
 | `0x28114aac` | resetMode_umds | H | bit 18: used only by the UMD store init (0x28126dd4) |
 | `0x28114abc` | resetMode_favorites | H | bit 19: favorites_init rebuilds Favorites on it |
+| `0x28114acc` | resetMode_message | H | status string for the reset value |
 | `0x28114dac` | fwUpdate_endCb | H | end of install: preset housekeeping 0x28105980 then system_reset(1) (boot request 1) |
 | `0x28115688` | bootReset_decide | H | (see the note) |
 | `0x28126dd4` | modelListModel_init | M | user-default store init (storage area); not re-verified |
 | `0x2814f14c` | globals_saveWorker | H | saves dirty settings stores: +4 (Global EQ) -> 0x280fa730, +5/+10 main store, +6 0x96 store, +9 another |
 | `0x2818f8b8` | g_irMutex | H | IR table mutex |
 | `0x2818f8c0` | g_irTable | H | 128 x 0x70: +0 ch,+1 lenClass,+4 checksum,+8 name\[64\],+0x49 id\[33\],+0x6c present |
+| `0x281e9128` | g_currentSetlistFiles | H | 128 x 0x24 {u32 preset file index, char name\[32\]}; dump shows a permuted mapping |
+| `0x284e66fc` | g_ioSettingsStore | H | 15 records of 0x2c, ids 0x96..0xa4 (I/O settings) |
+| `0x284e6990` | g_globalEqStore | H | 14 records of 0x2c: +0 DSP param id, +4 {type,value}, +0x20 min, +0x24 max, +0x28 default (ids 0xbe..0xcb) |

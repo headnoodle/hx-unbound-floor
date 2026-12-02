@@ -17,13 +17,14 @@ sequenceDiagram
     participant P as panel MCU
     M->>P: reset pulse on GPIO7 pin 16
     P->>M: type 0 READY plus u32 version
+    Note over M: boot compares the version with the stored Entry 3 header and reflashes if they differ
     Note over M,P: every message is an 8-byte header u32 length, u32 type, then the payload
     P->>P: toggles P3.0 before each read (ready for one message)
     M->>P: type 3 LED-ring record, 12 bytes
     M->>P: type 2 scribble-strip record, 0x4a bytes
     M->>M: toggles GPIO7 pin 15 before each read
     P->>M: type 1 input event, 8 bytes, one per message
-    Note over P: events are queued and flushed at most every third 10 ms tick
+    Note over P: events are queued and sent from the 10 ms scan pass, at most every third pass
 ```
 
 ## Key facts
@@ -46,23 +47,39 @@ sequenceDiagram
 - **Reset.** [verified offline] `panel:0x000000e4` copies flash `0x5d7c..0x6774` to `0x10000000` (the RTOS core,
   SysTick and UART interrupt code run from RAM), flash `0x6774..0x7434` to `0x20000000` (font and icon pointer tables
   and the version word at `panel:0x20000004`), clears the rest and starts the init task `panel:0x00000746`.
-- **How the main program updates it.** [verified offline] `0x2807c18c` checks the magic and the word sum, then
-  `0x2807be40` holds GPIO7 pin 15 low (wired to the panel's P2.10, the NXP ISP-entry pin) and pulses GPIO7 pin 16
-  (the panel reset [inferred: it is pulsed around boot and ISP, the panel has no code for it]) and opens UART0 for
-  NXP's serial ISP protocol: sync, unlock, prepare and erase sectors 0..17, then 1 KB blocks written to RAM at
-  `0x10000200` and copied to flash, each acknowledged or resent. When the main program decides to run it is not
-  traced (open question).
-- **Version.** [verified offline] The panel sends its version word in its READY message; `0x10002970` stores it
-  (getter `0x10002afc`).
+- **Reset line.** [verified offline] GPIO7 pin 16 is the panel's reset. uiComm_init `0x10002970` drives it low for
+  70 ms, high again, then blocks until the panel's READY. The panel sends READY only once, from its app init
+  (`panel:0x00001d1c`), so the main's link recovery (`0x2808b788` back into `0x10002970`) and the ISP entry both
+  work only because this pulse restarts the panel. (The board wiring itself is not visible in firmware.)
+- **Version.** [verified offline] The panel sends its version word in its READY message; `0x10002970` stores it at
+  `0x10080530` (getter `0x10002afc`).
+- **When the main program reflashes it.** [verified offline] At every boot, before the partition header check,
+  app_main `0x2811525c` reads the 16-byte Entry 3 container header from eMMC sector `0x880a` (`0x2807c104`) and, in
+  the loop at `0x28115608`, compares its version word with the panel's READY version.
+  - Equal: start-up goes on, nothing is written to the panel.
+  - Different, and the stored word is not `0xffffffff`: the screen shows an "Updating UI MCU Firmware" message,
+    `0x2807c18c` flashes the panel, uiComm is set up again (reset pulse and a new READY) and the versions are
+    compared again. An update error goes through boot_failure `0x281141ac` and the loop tries again.
+  - The header cannot be read: boot_failure, and the comparison is skipped.
+  - Rule for builders: an Entry 3 whose header version differs from the panel's is flashed on the next boot; one
+    with the same version word is never flashed, whatever its image bytes are. Change the version word whenever the
+    image changes.
+- **How it is flashed.** [verified offline] `0x2807c18c` checks the magic and the word sum, then `0x2807be40` holds
+  GPIO7 pin 15 low (wired to the panel's P2.10, the NXP ISP-entry pin), pulses the reset line GPIO7 pin 16 and opens
+  UART0 for NXP's serial ISP protocol: sync, unlock, prepare and erase sectors 0..17, then 1 KB blocks written to RAM
+  at `0x10000200` and copied to flash, each acknowledged or resent.
 - **Tasks.** [verified offline] After `panel:0x00001d1c` (uiComm and READY, inputs, LEDs and strips): receive and
   apply messages `panel:0x00001a60` (blocking), key and encoder scan `panel:0x0000182c` (10 ms), encoder sampling
   `panel:0x00001704` (250 us), touch status `panel:0x000016f4` (10 ms), LED PWM `panel:0x000013b8` (6 x 2.16 ms),
-  LED blink state `panel:0x000013c4` (~0.9 ms per pass), strip refresh `panel:0x00001350` (50 ms + transfer).
+  LED blink state `panel:0x000013c4` (a 900 us sleep plus the work per pass), strip refresh `panel:0x00001350`
+  (50 ms + transfer).
 
 ### The link
 
 - **Physical.** [verified offline] UART0 on both sides, 250000 baud 8N1 (panel P0.2 / P0.3; main `0x10002970`).
-  The panel receives into a 512-byte ring and sends in 16-byte FIFO bursts.
+  The panel receives into a 512-byte ring and sends in 16-byte FIFO bursts. The main side receives into the
+  512-byte ring `0x10080330` (driver state `0x100805a0`: +0 buffer, +4 size, +0x10 write index, +0x14 read index),
+  which holds the last 32 or so panel messages.
 - **Handshake lines.** [verified offline] One line per direction, each a level that **toggles once per message**:
   the receiver flips its line before each read, and the sender waits until the line reaches the level it expects,
   then flips its expectation. Main GPIO7 pin 15 to panel P2.10: the main toggles it in its receive `0x10002754`,
@@ -80,24 +97,40 @@ sequenceDiagram
 | 3 | main to panel | 0x0c bytes or more: one LED-ring record |
 
   Other types and shorter payloads are ignored. On a UART error the panel's receive task stops for good; the
-  main's error path re-inits uiComm and resets the panel.
-- **Event batching.** [verified offline] Key and encoder events go into a double queue (2 x 100 entries,
-  `panel:0x0000197e`); consecutive joystick-wheel events (class 2 code 7) are merged by adding their values. The
-  queue is flushed (`panel:0x000019c8`) at most every third 10 ms tick, each event as its own type-1 message, so
-  an input reaches the main program up to about 30 ms after its scan [inferred from the tick counts].
+  main's error path re-inits uiComm, which resets the panel.
+- **Event batching and latency.** [verified offline] Key and encoder events go into a double queue (2 x 100
+  entries, `panel:0x0000197e`); consecutive joystick-wheel events (class 2 code 7) are merged by adding their
+  values. The flush `panel:0x000019c8` runs on the class-3 tick posted at the end of each 10 ms scan pass: its
+  counter `0x10004e78` gains 10 per tick, and when it is above 19 and events are queued, the queue is sent (each
+  event as its own type-1 message) and the counter returns to 0. So after a flush the next one comes three passes
+  later at the earliest. An input after 20 ms or more of quiet goes out in the same pass that scanned it; the worst
+  case is 20 ms after its scan (about 30 ms after the physical change).
 
 ### Inputs
 
 - **Keys (class 1).** [verified offline] Codes 0..0x1f, scanned every 10 ms (`panel:0x00001758`) with no extra
-  debounce. Values: 1 press, 2 release, then 3 if released before the hold time, 5 hold after 100 scans (1.0 s).
+  debounce. Values: 1 press, 2 release, then 3 if released before the hold time, 5 hold. The hold time is fixed in
+  the image: a key's counter gains 10,000 us per scan and holds above 999,999 us (`panel:0x0000179a`), i.e. after
+  100 scans (1.0 s).
   - Codes 0..0x13: 20 GPIO buttons, active low (pin table `panel:0x00002e40`). The main program's meanings are in
     ui.md (0 Save, 1 Menu, 2 Home, 4 Bypass, 5 Action, 6 / 7 page, 8..11 joystick, 12..17 knob presses, 18 preset
-    knob press, 19 joystick press). Code 3 is an ordinary button input handled like the others.
+    knob press, 19 joystick press). The press pin of knobs 0, 1, 3, 4 and 5 and of the preset knob sits next to
+    one of that knob's encoder pins; code 18 is P0.15, beside the preset encoder's P0.16, which with the unit's key scan in
+    ui.md makes it the preset knob press [verified on a unit, ui.md].
+  - Code 3 is P2.8, an active-low button scanned like the others, between Save (code 0, P2.7) and Home (code 2,
+    P2.9). The main program uses it as the browser's jump to Amp, and `0x2808c0a4` lights main LED id 2 for it
+    (GPIO4 pin 15, through `0x10006558`). Which physical control is on P2.8 on the Floor, if any, is an open
+    question.
   - Codes 0x14..0x1f: the 12 channels of a capacitive-touch controller (I2C0 at 400 kHz, device address 0x1c,
-    registers matching an AT42QT2120 [inferred: no ID check is read], detect threshold 20 written at init,
-    `panel:0x00002718`). Code `0x14+k` reads controller key bit [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11][k] (table
-    `panel:0x00002f10`). The main program treats code 31 as TAP [verified on a unit, ui.md], so a TAP touch is
-    channel 11 [inferred].
+    detect threshold 20 written to registers 0x10..0x1b at init, `panel:0x00002718`). The part is [inferred] to be
+    an AT42QT2120: no ID is read (init reads registers 0..4 only to clear the change line), but the address, the
+    12 keys, the status in registers 3 / 4 and the threshold registers match that part exactly.
+  - **Touch pads.** [verified offline] Code `0x14+k` is the touch pad of footswitch k+1: the main's footswitch key
+    handler `0x280b7fd8` treats it so (a touch marks the pad touched at view +0x77+k; a hold runs touch-select for
+    that switch, except codes 0x19 and 0x1f, the FS6 MODE and FS12 TAP pads). The panel reads controller key bit
+    [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11][k] for it (table `panel:0x00002f10`): FS1..FS6 are controller keys 5..0,
+    FS7..FS12 keys 6..11. Code 31 (key 11) is the TAP pad [verified on a unit for code 31 = TAP, ui.md]; a TAP press
+    normally gives touch code 31 first, then the contact code 0x2B.
   - **Not from the panel:** the footswitch contacts, codes 0x20..0x2C, are scanned by the main CPU itself
     (`0x2808b7e0`) [verified offline].
 - **Encoders (class 2).** [verified offline] Codes 0..7 (0..5 the six knobs, 6 the preset knob, 7 the joystick
@@ -109,28 +142,46 @@ sequenceDiagram
 ### LED rings (type 3)
 
 - **Record.** [verified offline] `{+0 ring 0..11, +1 mode, +2 u16 unused, +4 u32 period, +8 R, +9 G, +0xa B,
-  +0xb unused}`. Send ring numbers 0..11 only (FS1..FS12).
-- **Modes** (jump table `panel:0x00001a9a`). [verified offline] The main's setter `0x2808a1d8` maps its 0/1/2/3 to
-  these codes.
+  +0xb unused}`. Send ring numbers 0..11 only (FS1..FS12). The main's ring task `0x28089844` sends each dirty record
+  of `0x281751c0` as it is, filling in only byte 0.
+- **Modes** (jump table `panel:0x00001a9a`, ring state set by `panel:0x00001598`). [verified offline] The main's
+  setter `0x2808a1d8` takes 0/1/2/3 and stores the codes 1/2/6/10, so a stock call with 1 means lit (code 2).
 
 | Mode | Panel action |
 |---|---|
-| 1 | off; the stored colour is left as it was |
+| 1 | off: the ring is written black on every pass, whatever colour the record carries; that colour is never shown |
 | 2 | steady lit in the record's colour; the period word is ignored |
 | 6 | blink, synchronised: colour stored, half-period = word / 2, and every ring in this mode restarts in its dark phase, so all mode-6 rings blink in step from this moment |
 | 10 | blink, free-running: as 6 but the other rings are not re-phased |
 | 3, 4, 5, 7, 8, 9, others | ignored |
 
-- **Blink timing.** [verified offline] The state task (`panel:0x000013c4`) flips a blinking ring between its colour
-  and black every word/2 passes. One pass is a 900 us sleep plus the work for 12 rings, so a full period is about
-  0.9 x word ms (500 gives about 2.2 Hz) [inferred: timing from the code, not measured].
-- **TAP.** [verified offline] The TAP flash is made by the main program, not by a panel blink: `0x280dd6a8` sets
-  FS12 to mode 6 with the tempo period, then `0x280dd6dc` sets it lit (mode 2) and `0x280dd73c` dark (mode 1). Which
-  event drives each toggle is [inferred]. `0x280b3790` and `0x280b41cc` use mode 6 with 333 (a 3 Hz blink); no
-  main-program call with mode 10 was found.
+- **Dark versus dim.** [verified offline] A record with mode code 1 and a colour (as the unselected preset rings
+  read live, [footswitches.md](footswitches.md)) is a dark ring; the colour is left from an earlier paint. The
+  stock dim look is not mode 1: the main program picks a bright or a dim RGB for the same item (`0x280bdef0` for
+  block models, the on / dim pairs behind `0x2808ad58` for categories; the dim values are about a sixteenth of the
+  bright ones) and sends the dim one lit (code 2). Whether an off block shows the dim colour or goes dark is the
+  Global Setting LED Ring Brightness (Off/Bright or Dim/Bright), held in the footswitch view at +0xb7
+  ([footswitches.md](footswitches.md)).
+- **Blink timing.** [verified offline] `panel:0x000014d4` sets the half-period to max(word / 2, 1) passes. The state
+  task (`panel:0x000013c4`) flips a blinking ring between its colour and black every half-period. One pass is a
+  45-tick sleep (900 us) plus the work for 12 rings, so a full period is about 0.9 x word ms (500 gives about
+  2.2 Hz) [inferred: timing from the code, not measured]. The main program computes the TAP period word as
+  60000 / BPM, i.e. as milliseconds, which fits a pass time near 1 ms.
+- **TAP.** [verified offline] The FS12 ring is set only by three main-program calls: `0x280dd6a8` sets mode 6 with
+  the word 60000 / BPM (skipped when the word is unchanged), `0x280dd6dc` sets it lit (mode 2) in a colour chosen by
+  mode, and `0x280dd73c` sets it dark (mode 1). Their callers (the view refreshes `0x280b6238` and `0x280b6668` and
+  the preset-management notification handler `0x280b712c`) call the first two, in that order, while the view's TAP
+  ring flag (+0xbd) is set, and `0x280dd73c` only when it is clear. Nothing else writes ring 11's record and the ring
+  task has no per-beat path, so by the firmware the TAP ring is steadily lit while the flag is set; whether the
+  unit's ring flashes at tempo is an open question. `0x280b3790` and `0x280b41cc` use mode 6 with 333 (a 3 Hz
+  blink); no main-program call with mode 10 was found.
 - **Colour and brightness.** [verified offline] One RGB colour per ring. PWM1 channels 1..6 drive two rings at a
-  time over 6 multiplex phases of 2.16 ms (about 77 Hz per frame, `panel:0x00001080`). Each colour byte is halved
-  (7-bit). There is no brightness command: brightness is the RGB values. All rings are black at power-on.
+  time over 6 multiplex phases of 2.16 ms (about 77 Hz per frame, `panel:0x00001080`). PWM1 counts at 32 MHz
+  (96 MHz / 3, `panel:0x00000f30`) with six single-edge outputs, not inverted. Each phase stops the timer, clears
+  the counter, loads each output's match with its colour byte halved (0..127, so a pulse of 0..3.97 us) and
+  restarts; the period match (255) does not reset the counter, so each output switches at most once each way per
+  phase. How bright a given value looks depends on the PWM's set behaviour and the ring driver circuit (open
+  question). There is no brightness command: brightness is the RGB values. All rings are black at power-on.
 
 ### Scribble strips (type 2)
 
@@ -179,32 +230,55 @@ sequenceDiagram
 
 ## Hook points
 
-All on the main-program side; the panel image itself is not a sensible place for a feature. [inferred] unless
-tagged.
+All on the main-program side; the panel image itself is not a sensible place for a feature.
 
 - **What can be shown** is exactly what these two records describe. The panel keeps no other state, so resending
   every record restores the look after a panel reset [verified offline]. There is no message that writes pixels
   directly, so arbitrary graphics are not possible.
-- **Unused capacity worth using:** the two icon slots with the built-in glyphs, the inverted flag (a cheap
-  "selected" look), font 4 (greyed text), mode 10 (free blink) and mode 6 (re-phased whenever a mode-6 ring gets a
-  new period: good for tempo-locked blinking).
-- **Setting the extra strip fields** (position, alignment, font, icons, invert): the stock setters write only text.
-  Write the fields into the record at `0x28174a38 + 0x4a*i` under the lock `0x28173a08` together with the flag bits,
-  then call a stock setter for the same strip so it is marked dirty and the panel task `0x28089844` wakes.
-- **Fixed in the panel image:** the 1 s hold time, the scan rates and the touch threshold. Changing them means
-  reflashing the panel through the ISP path above, which a feature should avoid.
+- **Unused capacity worth using** [inferred: suggestions]: the two icon slots with the built-in glyphs, the inverted
+  flag (a cheap "selected" look), font 4 (greyed text), mode 10 (free blink) and mode 6 (re-phased whenever a mode-6
+  ring gets a new period: good for tempo-locked blinking). For a dim look, send a low RGB lit (code 2), as stock does.
+- **Stock setters for every strip field.** [verified offline] All take the strip number 0..12 first and hold the
+  lock `0x28173a08` while they write the record at `0x28174a38 + 0x4a*s`:
+  - title: position `0x2808a4c0` (s, x, y), align `0x2808a4f4`, font `0x2808a490`, text `0x2808a420`;
+  - lines: position `0x2808a640` (s, line, x, y), align `0x2808a67c`, font `0x2808a608`, text `0x2808a524`
+    (s, line, text);
+  - icons: position `0x2808a798` (s, slot, x, y), align `0x2808a7dc`, draw mode `0x2808a818`, glyph `0x2808a6b4` /
+    `0x2808a72c` (s, slot, set, index; flag 0x010 for slot 0, 0x020 for slot 1);
+  - invert `0x2808a3bc` (s, on: flag 0x100 or 0x200), fill white `0x2808a36c` (flag 0x080), clear only
+    `0x2808a320` (flags become 0x040), blank `0x2808a264` (and `0x2808a2cc`, the same without waking the task).
+  The position, align, font and draw-mode setters write the byte only: no flag, no dirty mark, no wake-up. They take
+  effect with the next text or icon setter for the same strip, which sets its field flag, marks the strip dirty
+  (`0x28174a1c + s`, `0x28174a18`) and signals the panel task `0x28089844` (semaphore `0x281752fc`). So set the
+  fields first, then the text or icon. The stock preset and snapshot layouts use icons this way (`0x280b3424`,
+  `0x280b34ec`, `0x280b35c0`).
+- **The whole strip record is sent.** [verified offline] The panel task copies a dirty record whole (0x4a bytes,
+  `0x281564a4`) to `0x28174dfc + 0x4a*s`, then clears flag bits 1..9 in the source record: every field a feature
+  writes in the record reaches the panel with the next send.
+- **Fixed in the panel image:** [verified offline] the 1 s hold time (`panel:0x0000179a`), the 10 ms key scan
+  (`panel:0x0000182c`), the 250 us encoder sampling and the touch threshold 20 (`panel:0x00002718`). Changing them
+  means reflashing the panel through the ISP path above (with a new header version), which a feature should avoid.
 
 ## Open questions
 
-- **LED mode 1 on the unit.** The panel turns a ring off in mode 1 [verified offline], but a live read showed the
-  unselected preset rings in mode 1 with a colour set (footswitches.md). Settle by looking at the rings in preset
-  mode while peeking `0x281751c0`, or a capture of the type-3 messages.
-- **Code 3 and the touch pads.** Which physical control (if any) is on code 3, and which pad each touch code
-  0x14..0x1f is. Settle with a live event log while pressing and touching each control.
-- **When the panel is reflashed.** The callers of `0x2807c18c` are not traced. A static read of its callers
-  settles it.
-- **LED brightness curve and blink period.** The PWM pulse's duty curve and the 0.9 ms pass time. Settle with a
-  camera or scope at a few RGB values and periods.
+Before any unit check, read `0x10080530` (4 bytes): `0x03150161` is the panel image this note describes; any other
+value is a different panel image and the panel-side facts need re-checking.
+
+- **Code 3 on the Floor.** Read the main's UART0 receive state `0x100805a0` (0x18 bytes: +0 buffer, +4 size, +0x10
+  write index, +0x14 read index), then the ring `0x10080330` (0x200 bytes), right after pressing one panel button.
+  Each panel message is 16 bytes: the header {8, 1}, then {class, code, 0, 0, s32 value}; the newest ends just
+  before the write index (wrapping at 0x200). A class-1 code 3 after pressing a button means that button is P2.8;
+  no button giving code 3 means P2.8 is not fitted on the Floor. The same read after lightly touching each
+  footswitch cap without pressing should show codes 0x14..0x1f for FS1..FS12.
+- **The TAP ring on the unit.** With a tempo set and the TAP ring on, read `0x28175244` (12 bytes, ring 11) twice,
+  a second apart, while watching FS12. The firmware predicts byte +1 = 2, the word at +4 = 60000 / BPM and a steady
+  ring. A ring flashing at tempo while the record stays constant means the flash comes from a path not found
+  offline.
+- **LED brightness curve.** How bright each PWM value looks (one pulse of 0..3.97 us per 2.16 ms phase). A scope on
+  a PWM1 output, or a camera on rings whose colour is read from `0x281751c0 + 0xc*ring` (bytes +8..+0xa), settles it.
+- **Blink pass time.** The 0.9 ms per pass is from the code. Film a ring in mode 6 with word 333 (record byte +1 = 6,
+  word +4 = `0x14d`) and count the flashes: about 3.3 Hz confirms it.
+- **Touch controller part.** Read the chip marking to confirm the AT42QT2120.
 - **Exact part number.** Read the part ID through ISP, or the PCB marking.
 
 ## Addresses
@@ -216,17 +290,49 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x10002754` | uiComm_receive (main) | H | toggles GPIO7\[15\] (= panel P2.10), reads header and payload; main task 0x2808b788 posts type 1 as events |
 | `0x100028c0` | uiComm_send (main) | H | waits for GPIO6\[24\] (= panel P3.0) to toggle, sends header {min(len,128), type} and payload |
 | `0x10002970` | uiComm_init (main) | H | pulses GPIO7\[16\] (panel reset), sets handshake lines, UART0 250000 8N1, waits for the panel's "READY"+version and stores the version |
+| `0x10006558` | ui_ledGpioSet | H | (ledId<15, on): GPIO port/pin from tables 0x1000c1d8 / 0x1000c214 -> 0x10003d28 |
+| `0x10080330` | g_uart0RxRing | H | 512-byte receive ring of the panel link (holds the last ~32 panel messages) |
+| `0x10080530` | g_panelVersion | H | u32 panel firmware version from READY bytes 5..8 (getter 0x10002afc) |
+| `0x100805a0` | g_uart0State | H | UART0 driver state, 0x34 B: +0 rx buffer (0x10080330), +4 size (0x200), +0x10 write index, +0x14 read index, +0x30 error flag |
 | `0x2807be40` | uiIspComm_enterIsp (main) | H | holds GPIO7\[15\] low (panel ISP pin P2.10) and pulses GPIO7\[16\], opens UART0 for the NXP ISP |
+| `0x2807c104` | uiIsp_readStoredVersion | H | opens stream 0x10080574 on eMMC sector 0x880a (Entry 3 container header), reads 16 bytes, returns word 1 (version) through the pointer |
 | `0x2807c18c` | uiIspUpdate_run (main) | H | checks the "1234" magic and word sum, then NXP ISP: sync 12000, U 23130, P/E 0 17, W 0x10000200 1024 + C, OK/RESEND per block |
 | `0x28089844` | uiDisplay_stripTask | H | task: waits sem 0x281752fc; copies dirty ring records to 0x28175250 and sends each with uiComm 0x28156a40(3, rec, 0xc); copies dirty strip records to 0x28174dfc, clears ... |
 | `0x2808a1d8` | uiDisplay_setLedRingMode | H | (fs<12, m): m 0->code 1 (off), 1->2 (lit), 2->6, 3->10 at record +1, marks dirty, signals |
 | `0x2808a264` | uiDisplay_stripBlank (main) | H | sets strip flag 0x40 (panel: clear first); if already pending drops field bits 0xbe, i.e. blanks the strip (rename of uiDisplay_toggleStripFlag40) |
+| `0x2808a2cc` | uiDisplay_toggleStripBlank | H | (strip) 0x40 set -> drop 0xbe, else set 0x40; dirty, no signal |
+| `0x2808a320` | uiDisplay_setStripClearOnly | H | (strip) flags := 0x40 (clear, all field bits dropped), dirty, signal |
+| `0x2808a36c` | uiDisplay_setStripFillWhite | H | (strip) flag 0x80, dirty |
+| `0x2808a3bc` | uiDisplay_setStripInvert | H | (strip, on) flag 0x100 (on) / 0x200 (off), dirty |
+| `0x2808a420` | uiDisplay_setStripText | H | (strip<13, str) guard, worker 0x2808a426: copies up to 21 chars + NUL to record +8, sets bit 2, signals; line text 0x2808a524/0x2808a52a (12 chars at +0x21+0x10*line) |
+| `0x2808a490` | uiDisplay_setStripTitleFont | H | (strip, font) +7, no flag/dirty |
+| `0x2808a4c0` | uiDisplay_setStripTitlePos | H | (strip, x, y) record +4/+5, no flag/dirty |
+| `0x2808a4f4` | uiDisplay_setStripTitleAlign | H | (strip, align) +6, no flag/dirty |
+| `0x2808a524` | uiDisplay_setStripLine | H | checked entry (strip <= 12) of 0x2808a52a |
+| `0x2808a608` | uiDisplay_setStripLineFont | H | (strip, line, font) +0x20 + 0x10*line, no flag/dirty |
+| `0x2808a640` | uiDisplay_setStripLinePos | H | (strip, line, x, y) +0x1d/+0x1e + 0x10*line, no flag/dirty |
+| `0x2808a67c` | uiDisplay_setStripLineAlign | H | (strip, line, align) +0x1f + 0x10*line, no flag/dirty |
+| `0x2808a6b4` | uiDisplay_setStripIcon | H | (strip, slot, set, index) +0x41/+0x42 + 6*slot, flag 0x10 (slot 0) / 0x20 (slot 1), dirty, signal |
+| `0x2808a72c` | uiDisplay_setIconNoWake | H | same as 0x2808a6b4 without waking the task |
+| `0x2808a798` | uiDisplay_setStripIconPos | H | (strip, slot, x, y) +0x3d/+0x3e + 6*slot, no flag/dirty |
+| `0x2808a7dc` | uiDisplay_setStripIconAlign | H | (strip, slot, align) +0x3f + 6*slot |
+| `0x2808a818` | uiDisplay_setStripIconMode | H | (strip, slot, draw mode) +0x40 + 6*slot |
+| `0x2808ad58` | ui_categoryLedColour | H | (category, on) -> pointer to 3-byte R,G,B LED colour in table 0x2808ae40..0x2808ae8f (4 light orange, 5/6 yellow, 7 blue, 8 green, 9 dark orange, 10-13 violet ... |
 | `0x2808b788` | ui_panelCommTask | H | uiEvent.c task prio 0x41: reads uiComm 0x10002754, posts type-1 messages as events |
 | `0x2808b7e0` | ui_scanFootswitches | H | 13 switches, posts class 1 codes 0x20+k (1 press,2 rel,3 rel-before-hold,5 hold) |
-| `0x280b41cc` | fsPerf_paintStompSwitch | M | (view, fs, hasNodes): writes the scribble strip (label = custom label or auto label, text via 0x2808a420) and LED ring (mode 1 + colour: node RGB, or slot colour if ... |
-| `0x280dd6a8` | tap_setBlinkPeriod (main) | H | (period): FS12 ring to mode 6 (synced blink) with the period, when it changed |
-| `0x280dd6dc` | tap_ringOn (main) | H | FS12 ring lit (mode 2), colour by state; called right after 0x280dd6a8, so the record normally reads mode 2 |
-| `0x280dd73c` | tap_ringOff (main) | M | FS12 ring dark (mode 1) if it was lit; with 0x280dd6dc gives the TAP flash. Gap: which event calls it per beat not traced |
+| `0x2808c0a4` | ui_setLed | H | key code -> LED id: 0->0, 1->1, 2->4, 3->2, 4->5, 5->3, 8->6, 0x1f->0xb; called from setting_set ids 0..5, 8, 0x1f |
+| `0x280b41cc` | fsPerf_paintStompSwitch | H | title centred (0x40,0x10, align 4), font 3 on / 4 off; ring lit with node RGB or custom colour when on; when off ring off (setting 25 = 0) or lit dim (1); selected ... |
+| `0x280b6238` | fsPerf_refreshAll | H | per mode / layout painters, then 0x280b4e44, 0x280b3f48, 0x280b5858, TAP ring (off when setting 26 = 0, else 0x280dd6a8 + 0x280dd6dc with 60000/BPM) |
+| `0x280b712c` | fsPerf_onPresetNotify | M | preset-management notifications: case 0x19 sets view +0xb7 (dim-vs-dark ring flag), 0x1a sets +0xbd (TAP ring on), 0x15/0x1a refresh the TAP ring |
+| `0x280b7fd8` | fsPerf_onKey | H | footswitch view keys: 0x20+k contact, 0x14+k touch of FS k+1 (press flag +0x77+k), hold 0x14..0x18 / 0x1a..0x1e touch-select, 0x19/0x1f excluded |
+| `0x280bdef0` | fsStompModel_ledColour | H | (model, colour index, on) -> RGB: bright or dim variant (e.g. ce,ff,6b / 0c,10,07) |
+| `0x280dd6a8` | tap_setBlinkPeriod | H | (word) skipped if same word and ring-on flag 0x281b9b40; else ring 11 code 6 + word |
+| `0x280dd6dc` | tap_ringOn | H | sets 0x281b9b40; ring 11 code 2, colour 0x280ddac0 or 0x280ddabc by 0x2809305c / view +0x1a |
+| `0x280dd73c` | tap_ringOff | H | if 0x281b9b40: ring 11 code 1, clear flag; callers only when the TAP ring flag (view +0xbd) is 0, not per beat |
+| `0x281141ac` | boot_failure | H | RAM only: error code -> 0x282c5728 (err >= 0 keeps the old one), flag 0x282c5724 = 1, red error label if the display is up; boot continues; nothing persistent |
+| `0x2811525c` | app_main (names) | H | boot screen looks up pictures by name: Helix_Splash (0x2811534a), fallback HelixLogo (0x28115bb8), Icon_Firmware (0x28115444) |
+| `0x28115608` | app_main panel-update loop | H | compares stored Entry 3 version with the panel's READY version (0x10002afc); differ and stored != -1 -> message 0x28114f6c, 0x2807c18c, uiComm_init again, repeat |
+| `0x281564a4` | memcpy | H | newlib memcpy, 64-byte unrolled aligned loop (277 callers) |
 | `0x28174a38` | g_stripRecords[13] | H | 13 scribble-strip records of 0x4a B (0..11 = FS1..FS12, 12 = EXP indicator): +2 u16 changed-field bits (2 title, 4/8 line 0/1, 0x10/0x20 slot 0/1, 0x40 blank, 0x80 ... |
 | `0x281751c0` | g_ledRingRecords[12] | H | 12 LED-ring records of 0xc B (FS1..FS12): +0 index (filled on send), +1 mode code (1 off, 2 lit, 6, 10), +4 u32 value (blink/level, e.g. 0x14d, 500), +8 R, +9 G, +0xa B ... |
 | `panel:0x000000e4` | panel_reset | H | copies flash 0x5d7c..0x6774 to 0x10000000 and 0x6774..0x7434 to 0x20000000, zeroes bss, starts the RTOS with the init task |
@@ -234,19 +340,22 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `panel:0x00000746` | panel_initTask | H | clock init, GPIO power, app init 0x1d1c, then idles |
 | `panel:0x00000758` | panel_clockInit | H | 12 MHz IRC, PLL0 x8, CPU and peripheral clock 96 MHz (LPC177x/8x register layout, PLOCK bit 10) |
 | `panel:0x00000e54` | enc_sample | H | (enc) quadrature step: table 0x2e00 (4 counts/cycle) for 0..5, 0x2dc0 (1 count/cycle) for 6..7, adds to the count |
+| `panel:0x00000f30` | led_pwmInit | H | PWM1: PR 2 (32 MHz), MR0 255, MCR 0 (no reset), PCR 0x7e00, LER 0x7f, TCR 9; pins IOCON 0x32 |
 | `panel:0x00001080` | led_pwmFrame | H | 6 multiplex phases: select lines P3.5/P0.23/P3.6 = phase, PWM1 ch1-3 = ring k, ch4-6 = ring k+6, value = colour byte / 2 |
 | `panel:0x00001144` | uiComm_receive | H | toggles P3.0 (ready line to the main), reads 8-byte header {u32 len, u32 type}, payload up to the buffer size, discards the rest |
 | `panel:0x000011d8` | uiComm_send | H | (type, buf, len): waits until main's line P2.10 reaches the expected level, flips the expectation, sends header {len<=128, type} and payload |
 | `panel:0x00001350` | strip_refreshTask | H | task: writes all 13 framebuffers (4 pages, columns 127..0, XOR if inverted) to the LCDs, then sleeps 50 ms |
 | `panel:0x000013b8` | led_pwmTask | H | task: loops led_pwmFrame with 2160 us per phase |
 | `panel:0x000013c4` | led_stateTask | H | task: per pass (900 us sleep) applies off/lit and toggles blinking rings between colour and black every half-period passes |
+| `panel:0x000014d4` | led_setPeriod | H | (ring<12, word): half-period = max(word/2, 1) passes; if the ring is in state 2, every state-2 ring restarts dark |
+| `panel:0x00001598` | led_setState | H | (ring<12, state 0 off / 1 lit / 2 blink synced / 3 blink free), resets the ring's blink counter |
 | `panel:0x000016a4` | event_post | H | calls the listeners registered for the event's class |
 | `panel:0x00001704` | enc_pollTask | H | task: samples all 8 encoders every 250 us |
 | `panel:0x00001758` | input_scanKeys | H | 32 keys (0..0x13 GPIO active low, 0x14..0x1f touch): press 1, release 2 (+3 if before hold), hold 5 after 1.0 s |
 | `panel:0x0000182c` | input_scanTask | H | task every 10 ms: encoder events, key events, then posts class 3 (flush tick) |
 | `panel:0x00001850` | event_addListener | H | (class, {handler, ctx}) into a 64-slot list per class |
 | `panel:0x0000197e` | evq_append | H | appends an 8-byte event (max 100); merges consecutive class 2 code 7 events by adding values |
-| `panel:0x000019c8` | evq_flush | H | class 3 listener: when >= 3 ticks since last flush and events queued, swaps buffers and sends each as type 1 |
+| `panel:0x000019c8` | evq_flush | H | counter 0x10004e78 +10 per tick; flush when > 19 and queued, then 0 (idle input goes out in the same pass) |
 | `panel:0x00001a60` | panel_rxTask | H | task: receives messages; type 2 (>=0x4a) strip record, type 3 (>=0xc) LED record; other types ignored; stops forever on a UART error |
 | `panel:0x00001a9a` | panel_ledModeSwitch | H | LED record mode jump table: 1 off, 2 lit (colour), 6 blink synced (state 2 + period), 10 blink free (state 3 + period), 3/4/5/7/8/9 ignored |
 | `panel:0x00001d1c` | panel_appInit | H | uiComm init + READY, input init, LED/strip init, registers queue listeners for classes 1/2 and the flush on class 3, starts receive task 0x1a60 |
@@ -256,4 +365,5 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `panel:0x00002988` | strip_drawBitmap | H | (display, x, y, bitmap, align, mode 0 copy / 1 OR / 2 erase, gap) draws a {w,h,data} glyph at any y |
 | `panel:0x00002b60` | strip_drawText | H | (display, font 1..6, text, x, y, align 0..7, mode): measures, drops trailing chars until x>=0 for centre/right, draws glyphs; no right/bottom clipping |
 | `panel:0x00002e40` | input_keyPinTable | H | 20 (port,pin) pairs for key codes 0..0x13 |
+| `panel:0x00002f10` | touch_keyMap | H | 12 words 5,4,3,2,1,0,6,7,8,9,10,11: QT key bit for touch code 0x14+k (= FS k+1) |
 | `panel:0x10000440` | panel_sleepUs | H | sleep the calling task for ceil(us/20) ticks (argument in microseconds) |

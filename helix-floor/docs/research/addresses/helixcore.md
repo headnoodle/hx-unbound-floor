@@ -4,6 +4,28 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([helix
 
 | Address | Name | | What |
 |---|---|---|---|
+| `0x2809016c` | app_coreNoticeFanout | H | per-code actions (tempo resend on 0x0301 with external clock, edited flag, auto bypass on 0x0A05, auto impedance on 0x0D05), then the six models, current view, layer ... |
+| `0x28090ea0` | app_busSubscriber | H | event-bus subscriber (task 30): switch on bus type 0 preset events, 1 core notices, 2 setting notices, 3 Variax, 4 controller model, 5 footswitch model |
+| `0x28091492` | bus_onPresetBpmChanged | H | Setting 16 change notice: snapshot model callback, edited unless busy or mode flag 0x2818a32c |
+| `0x280915a8` | bus_onSnapshotRecallDone | H | Bus subscriber case {2,0x0d}: Snapshot CC Send (0x87) on -> CC 69 = snapshot on base channel, then edited unless busy |
+| `0x28091730` | bus_sendPcOnLoad | H | Load done: MIDI PC Send (0x4D) -> CC0 0, CC32 setlist, PC preset; skip if unchanged unless Duplicate PC Send (0x4F) |
+| `0x28091eb8` | app_setSpilloverMirror | H | stores r0 into 0x2818f624; caller confirm_onKey case 6 after setting 128 = 0 |
+| `0x2809308c` | app_mirrorSettings | H | copies settings into RAM mirrors: 128 -> 0x2818f624, 14 -> 0x2818f6a8, 13 -> 0x28188e98, 77 -> 0x28188eb4, 9 -> 0x28188e7c, 76 -> 0x2809ce84, 11 -> 0x28110674, 66/71/72 ... |
+| `0x280931ac` | bus_postVariax | H | bus type 3, 8 bytes (appVariax) |
+| `0x280931b8` | bus_postControllerEvent | H | bus type 4, 0x1c bytes (controllers model) |
+| `0x280931c4` | bus_postFootswitchEvent | H | bus type 5, 0x20 bytes (footswitch model) |
+| `0x28093f08` | appBgModelCache_tick | H | tick listener "appBackgroundModelCache" (class 3): every 5th tick, when 0x28185321 (app started) is set and 0x2818f839 (paused) is clear, 0x2813b398(index 0x2818f858++) ... |
+| `0x28097c58` | settingLabelTable | H | Setting labels, 0x1B bytes per setting id (0x0E Tempo Select, 0x1E Guitar In-Z, 0x80 Preset Spillover, 0x87 Snapshot CC Send) |
+| `0x2809c580` | hotkey_queueRelease | H | queues {1, 0...} (all keys up) |
+| `0x280aa158` | ctrl_serializeAssign | H | assignment -> msgpack map {0 src,1 cc,2 min,3 max,4 kind,5 pos; kind0 6 param ref,7 A/B,13 snapCtl; kind1 8 setting id,13; kind2 9 thr,10 wait,11 state,12 behaviour} |
+| `0x280c0d80` | fsStomp_packNode | H | node writer: keys 0, 5, 6, 7, 8, 9, 0x5E only |
+| `0x280f7cf0` | evq_post | H | (kind, data, size): queues {kind, copy} on the event container 0x281db354 dispatch queue |
+| `0x280f7d64` | evq_task | H | task 30: waits +0x2c, pops items, calls the handler (+0x14 = 0x280f8004), frees the item |
+| `0x280fbea0` | preset_readStoredOtherDsp | H | reads the slot's stored key 1 into a 0x16A9 image; when nil / unreadable clears the non-live DSP quietly (0x28137dc0) and saves its empty image instead |
+| `0x28100318` | signalFlow_packModelMap | H | split/join model map {8 u32 id, 13 byte position, 10 bool, 7 params} |
+| `0x28100458` | signalFlow_unpackModelMap | H | parser of the model map (also the body of types 4/5): id +0, key13 +4, params +8, key10 +0x91 |
+| `0x28104c44` | presetEvent_wrap | H | wraps a 20-byte preset event in a core-style record (code 0xD3C8, +8 = copy in a 10-entry ring 0x281e3e7c) |
+| `0x28104c9c` | presetEvent_unwrap | H | (record, out ptr): true when the record is a wrapped preset event |
 | `0x28137b04` | helixCore_libInit | H | (name1, name2): ref-counted library start (count 0x284c945c); state byte 0x284c9460+8 goes 0 -> 1 -> 2; creates the registry mutex 0x284c9460, copies the two <256-char ... |
 | `0x28137bcc` | helixCore_create | H | (arg, outHandle): under the registry mutex 0x2813c494 zeroes the core at 0x284e03c0 (0x5398 B), sets *0x284e5758, creates the core mutex core+8, stores the appDsp ... |
 | `0x28137d30` | helixCore_clearDsp | H | (h, dsp): ready check, dsp_model_lock, 0x28143150(core, dsp, 0) clears that DSP's paths, 0x2813c7a4 copies the global tempo (+0x1269) over the preset tempo (+0x126e) ... |
@@ -61,16 +83,18 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([helix
 | `0x2813a590` | helixCore_getLooperRecord | H | (h, outPos, outModel9): 0x28142e7c fills element ref + descriptor of the looper (kind 8 / model 0x2f2 when none), packs model record and position; 23 callers (fsStomp ... |
 | `0x2813a63c` | helixCore_removeLooper | H | (h): coreInt_removeLooper 0x2814659c, notice 0x1005, split / merge column notices; no callers |
 | `0x2813a780` | helixCore_removeLooperQuiet | H | (h): 0x2814659c only; no callers |
-| `0x2813a7ec` | helixCore_getBlockEnabled | H | (h, pos, outBool): any element kind (input/output/split/merge/block); 0x2813d660 reads the element's bypass flag (0x2811f20c) and returns !bypass; empty -> 0; 16 callers ... |
-| `0x2813a894` | helixCore_setBlockEnabled | H | (h, pos, enabled): 0x2813d720 -> appDsp_setBlockBypass(appDsp, elem, !enabled); returns 1 if the state changed (then, with global setting 0x7f == 1 ... |
+| `0x2813a7ec` | helixCore_getBlockBypassed | H | (h, pos, out): 1 when bypassed (bit 0 == 0) |
+| `0x2813a894` | helixCore_setBlockBypassed | H | (h, pos, bypassed): 1 = off; notice 0x1105 {pos, bypassed} |
 | `0x2813a990` | helixCore_getSplitParam | H | (h, dsp, query, out): -3 on NULL; dsp_model_lock, 0x2813d810: query\[0\] -2 = split model params, -3 = row-B input params; only caller core_getParam 0x2813aab8. ... |
 | `0x2813ae68` | helixCore_setGlobalDspSetting | H | (h, id, packed5): known as dsp_param_send; ready check, dsp_model_lock, helixCoreInt_setGlobalDspSetting 0x2813c5e0, notice 0x1909 {id, value} (0x2813bb54); callers ... |
 | `0x2813af5c` | helixCore_getPresetTempo | H | (h, out5): copies core+0x126e (preset tempo, packed {tag, u32}) under the lock; caller preset_serializeRest 0x280fba40 |
-| `0x2813b048` | helixCore_tunerRead | H | (h, out1, out2): 0x2813de84 -> tuner object (core+0x42e0) words +0x14 / +0x18 under its own mutex; caller 0x2807f104 (tuner display poll every 5th call, sets 0x80 when ... |
+| `0x2813b048` | helixCore_getTunerReading | H | (preset, &note, &dev) under dsp_model_lock (0x2813de84 -> 0x28126a20); used by the tuner overlay tick 0x2807f104 |
+| `0x2813b250` | helixCore_tunerSetInput | H | (h, setting 101 + 1: 1 Multi .. 16 USB 7/8) -> tuner DSP param at +0x20, notice 0x1c0b |
+| `0x2813b2d8` | helixCore_tunerSetOutput | H | (h, byte 0..9 = setting 85 Output: Mute, Multi, 1/4 inch, XLR, Send 1/2, Send 3/4, Digital, USB 1/2, 3/4, 5/6) -> tuner DSP param at +0x48, notice 0x1e0b |
 | `0x2813b398` | helixCore_preloadSweepLocked | H | (h, arg): dsp_model_lock around helixCoreExt_preloadSweep 0x281470a8; caller background model cache task 0x28093f08 |
 | `0x2813b3c0` | core_setListenerTable | H | (core, table): memcpy 0x3c bytes to core+0x42a0, or zero them when table is NULL |
 | `0x2813b3dc` | core_notifyPresetReset | H | (core): meters off / on (0x2814e028, 0x2814d634, meter_enablePath both DSPs), listener slot 1 code 0x0301, and editor_postNotice(0x4102, record) |
-| `0x2813b43c` | core_notifyDspLoaded | H | (core, dsp, data): meter_enablePath(dsp), 0x2814d634, slot 2 code 0x0402 {+8 u8 dsp, +0xc data} |
+| `0x2813b43c` | core_notifyDspLoaded | H | end of each DSP load: meter_enablePath(core, dsp, 1), 0x2814d634(core, 1), slot 2 code 0x0402 (re-enables meters after preset load) |
 | `0x2813b488` | core_notifySplitMoved | H | (core, pos): slot 4 code 0x0704 {+8 pos} |
 | `0x2813b4c0` | core_notifySplitType | H | (core, dsp, id): slot 5 code 0x0b05 {+8 u8 dsp, +0xc id} |
 | `0x2813b500` | core_notifySplitParam | H | (core, dsp, query9, value5): slot 6 code 0x1506 {+8 u8 dsp, +0x11 query, +0x1a value}; caller 0x28107460 |
@@ -84,9 +108,10 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([helix
 | `0x2813b824` | core_notifyBlockMoved | H | (core, from, to): 0x2813cd50, re-subscribes meters of metered models, slot 5 code 0x0d05 {+8 from, +0xc to} |
 | `0x2813b8b4` | core_notifyPositionsRemapped | H | (core, map\[40\]): meter fix-up for every moved entry, slot 5 code 0x2705 with the 0xa0-byte map at +8 |
 | `0x2813b930` | core_notifyBlockCleared | H | (core, pos, oldModel): meter drop, slot 5 code 0x0e05 {+8 pos, +0x10 old model} |
+| `0x2813b980` | core_notifyLooperSet | H | notice 0x0F05, +8 = position |
 | `0x2813b9b8` | core_notifyLooperRemoved | H | (core): slot 5 code 0x1005 |
 | `0x2813b9ec` | core_notifyBlockEnabled | H | (core, pos, enabled): slot 5 code 0x1105, +6 source 10 |
-| `0x2813ba30` | core_notifyBlockEnabledFrom | H | (core, pos, enabled, source): slot 5 code 0x1105 with source byte; caller core_setBlockEnabled 0x281483d0 |
+| `0x2813ba30` | core_notifyBlockBypassedFrom | H | (core, pos, bypassed, source): slot 5 code 0x1105 with the source byte; caller core_setBlockBypassed 0x281483d0 |
 | `0x2813bad4` | core_notifyInputChanged | H | (core, pos, value): slot 7 code 0x1707 |
 | `0x2813bb14` | core_notifyOutputChanged | H | (core, pos, value): slot 8 code 0x1808 |
 | `0x2813bb9c` | core_notifyTunerOn | H | (core, on): slot 10 code 0x1a0a {+0xc u8 on} |
@@ -97,6 +122,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([helix
 | `0x2813bef8` | core_notifyTunerStringOffset | H | (core, string, value): slot 10 code 0x230b {+8, +0xc} |
 | `0x2813bf6c` | coreInt_readElementModels | H | (core, elementIdx, out): element node + model info from appDsp (0x2811fccc); for a block (kind 1) counts its models (2 for block types 0x10, 0x12, 0x20, 0x21, else 1) ... |
 | `0x2813c078` | coreInt_readSlotOutputs | H | (core, slotNode, maxCount): asks the DSP interface for the slot's output count/info and stores them at core+0x5020 + i*0x30 {output id, type byte, extra}; -0x13 if more ... |
+| `0x2813c10c` | coreInt_tunerChanged | H | tuner +0x210 callback (ctx core): reads note/dev (0x28126a20), calls core+0x44f8 (tunerEnable cb) and listener slot 10 with notice 0x1b0a {+8 note, +0xc dev} |
 | `0x2813c1b0` | coreInt_readModelParamBlocks | H | (core, elementIdx, outA, outB): for each model of the element writes a packed param block {u8 count, u8 count-minus-extra, then count x {u8 tag, u32 value}} (max 27 ... |
 | `0x2813c3b0` | coreInt_updateLooperIndex | H | (core, blockIdx): if block record +0x44 (block type) is 0x16 (looper) stores the index at core+0xa94, else clears core+0xa94 to -1 when it named this block |
 | `0x2813c454` | core_isReady | H | (handle): true when handle==0, the core exists and core+0x10 state == 2 (ready); every HelixCore API entry tests it after the library state 0x284c9460+8==2 |
@@ -104,8 +130,8 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([helix
 | `0x2813c494` | core_create | H | (libObj, outHandle): only one core: core = 0x284e03c0, memset 0x5398, creates the core mutex at core+8, then under it: +0 handle 0, +4 libObj, +0x10 state 0, appDsp ... |
 | `0x2813c79c` | coreInt_presetTempoPtr | H | returns core+0x126e (the 5-byte preset BPM {tag 3, float}); used by 0x2813af5c (get preset tempo) |
 | `0x2813c7a4` | coreInt_resetPresetTempo | H | copies the global BPM (+0x1269) over the preset BPM (+0x126e); called by clear-all-paths 0x28137c88 and 0x28137d30 / 0x28137dc0 |
-| `0x2813c7bc` | coreInt_readSplitRecord | H | (core, addr, out 0x92): split of the addr's DSP: out\[0..3\] split model id (desc+0xc), out\[4\] split position+1 (core+0x11fc\[dsp\] & 0xf, 0 = none), out\[8..\] param ... |
-| `0x2813c908` | coreInt_readJoinRecord | H | same for the join/merge: model id, position+1 from core+0x1204\[dsp\], params, out\[0x91\]=1 |
+| `0x2813c7bc` | coreInt_getSplitModelMap | H | fills a split model map: preset id, key13 = (core+0x11FC & 0xF)+1 or 0, enable bit of the element, params |
+| `0x2813c908` | coreInt_getJoinModelMap | H | join twin: key13 from core+0x1204, key 10 always 1 |
 | `0x2813c9e4` | coreInt_readInputRecord | H | (core, inAddr kind 0/2, out): out\[0\] = the path input's source byte (flow input element +0x29, 0x28118da0), then its param block when non-zero; timed on core+0x5334 |
 | `0x2813cad4` | coreInt_readOutputRecord | H | (core, outAddr kind 1/3, out): out\[0\] = the path output's destination byte (flow output element +0x29, 0x281195b8), then its param block |
 | `0x2813cd50` | coreInt_irTableFollowMove | H | (core, fromPos, toPos): when a block moves, converts both positions to block indices (p - 1 - 2*(p/10)) and rewrites the IR-table entry that held the old index; caller ... |
@@ -124,8 +150,8 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([helix
 | `0x2813d510` | coreInt_getJoinPos | H | join descriptor and position addr {6, core+0x1204\[dsp\]} or {8} |
 | `0x2813d5fc` | coreInt_looperUnsubscribe | H | looper block's slot node (0x281203d4) -> dspSlot_clearSubscriptions; caller 0x2813a4c4 |
 | `0x2813d640` | coreInt_getLooperAddr | H | out = {7, core+0xa94} and returns 1 when a looper exists, else {8} and 0; caller 0x2813a52c |
-| `0x2813d660` | coreInt_getElementEnabled | H | (core, addr, out): any element kind: out = !bypass bit; empty / out-of-range -> 0 without writing |
-| `0x2813d720` | coreInt_setElementEnabled | H | (core, addr, on): appDsp_setBlockBypass(element, !on); returns 1 when the state changed and then, if Global Setting 127 Auto Impedance == 1, re-runs ... |
+| `0x2813d660` | coreInt_getBlockBypassed | H | (core, decoded pos, out): out = 1 when element +0x20 bit 0 is clear (block bypassed) |
+| `0x2813d720` | coreInt_setElementBypassed | H | (core, addr, bypassed): 1 = off; returns 1 when the state changed (then Auto Impedance rerun if setting 127 == 1) |
 | `0x2813d810` | coreInt_getSplitSideParam | H | (core, dsp, query{modelId/-2/-3, paramIdx, kind}, out5, outDesc, outElem): picks path-B input (-3 or its model id) or split (-2 or its id), reads appDsp_getParam, packs ... |
 | `0x2813da34` | coreInt_getJoinSideParam | H | same for path-B output / join |
 | `0x2813dc5c` | coreInt_findCabIrParams | H | (core, desc, modelSel, addr, out x5): looks up the model's param indices for symbols 0x805, 0x0f, 0x829, 0x82b, 0x82d (0x28120f0c); the first four are the inputs of the ... |
@@ -170,11 +196,12 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([helix
 | `0x28141034` | coreInt_descFillBrowser | H | (desc): block: browser category/sub/item of model A into +0x14/+0x15/+0x18 and, if dual, model B into +0x28/+0x29/+0x2c (modelListModel_findItem); other kinds zeroed |
 | `0x281411f4` | coreInt_canPasteRecord | H | (core, addr, editRecord, err): block record -> descriptor -> 0x2813ec30; looper record only if no other looper (-0x131) |
 | `0x28141264` | coreInt_recordToAddrDesc | H | (pos, record, outAddr, outDesc): position -> addr (block kind 6, kind 7 when the model is a looper 0x281275c8) and descriptor (core_modelDescFromRecord) |
-| `0x28141368` | coreInt_applySplitRecord | H | (core, dsp, rec 0x92): split model + position (0x28140800), each packed param via 0x2813f3f4, enabled from rec\[0x91\] (0x2813d720) |
-| `0x281414ec` | coreInt_applyJoinRecord | H | join twin (0x28140ac8), no enable |
+| `0x28141368` | coreInt_applySplitModelMap | H | (core, dsp, map): id -> desc, position dsp*20+key13 -> 0x28140800, params, element enable from key 10 |
+| `0x281414ec` | coreInt_applyJoinModelMap | H | join twin via 0x28140ac8; does not read key 10 |
 | `0x28141650` | coreInt_refreshDesc | H | (core, elementIdx, desc): rebuilds a 0x50 descriptor from the appDsp element: kind/type/symbols (+0x3c..+0x48), dual flag +0, symbols +4/+8, preset ids +0xc/+0x10 ... |
 | `0x28141758` | coreInt_setInputSource | H | (core, inAddr, source<17): path-B input on a DSP in routing state 1/2 first removes the split; dspflow_setInputSource (0x281251d0); refreshes the input record descriptor |
 | `0x281418e0` | coreInt_setOutputDest | H | (core, outAddr, dest): output twin via 0x28125510; may remove or re-place the join (core+0x1234/+0x1238/+0x1204) |
+| `0x28141adc` | coreInt_looperStop | H | sets the current looper's DirectStop (0xF94) else PendingState (0xF81) to int 1; called by core_applyDspRecords before the looper is removed or replaced |
 | `0x28141c74` | coreInt_looperSubscribe | H | (core, cb): subscribes the looper slot's outputs (1 output for looper symbols 0x23a/0x23b/0x268/0x269, else 2) via appDspIf_subscribe into core+0x5000/+0x5010 and ... |
 | `0x28141df4` | coreInt_moveBlockBetweenRows | H | (core, srcElem, dstElem, outRemap\[40\]): same DSP only (-0x23 otherwise or when src empty / src==dst); routing op 3 (src<dst) or 2 via appDspFlow_applyRouting, then ... |
 | `0x281425b4` | coreInt_setMergeModel | H | (core, dsp, presetModelId): model id -> symbol (modelTab_symFromPresetId), builds a descriptor (0x28140520 / 0x28141034), replaces the merge element's model ... |
@@ -214,6 +241,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([helix
 | `0x281474dc` | veneer_dsp_model_unlock | H | b.w 0x2813e654 (core unlock) |
 | `0x281474e0` | core_setDspRootMute | H | (handle, dsp, on): ready checks, core lock, waits 10 ms, sets the DSP's root parameter mute (root slot flow+0xAC8, param id flow+0xACC) to {1, on!=0} via ... |
 | `0x28147590` | core_setDspRootMuteOutput | H | same as 0x281474e0 for the root's muteOutput parameter (flow+0xAD0) |
+| `0x28147640` | core_reloadJoinDefaults | H | join element holds its model -> all join parameters back to DB defaults (written); else loads HD2_AppDSPFlowJoin |
 | `0x28147678` | core_getRowSourceKind | H | (handle, position, out u8): ready check (no lock), decodes the position and returns core.rowSource\[position/10\].kind (core+0x120C + row*8; 0/2 input A/B, 4 split). ... |
 | `0x281476f8` | coreExt_recordToPublicDesc | H | (record, out 0x34 desc): core_modelDescFromRecord then packs the public 0x34 block descriptor (layout in notes) with modelInfo of model A / B; no lock. Callers ... |
 | `0x281478c8` | mlist_categoryName | H | (category < 0x13, buf, len): copies modelListModel_categoryName; -3 for bad category |
@@ -226,7 +254,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([helix
 | `0x28148088` | core_redirectToSyncSelect | H | (handle, position, paramRef, out changed): only for model params (paramRef+8 == 0); position -> element (0x2813e18c), core lock, 0x2814714c. 18 callers ... |
 | `0x28148248` | core_getSplitParamInfo | H | (handle, dsp, paramRef, outValue, fmtBuf, fmtLen): core lock, coreInt 0x2813d810 (split element param value), then coreExt_fillParamInfo into paramRef+0xC |
 | `0x2814830c` | core_getJoinParamInfo | H | same as 0x28148248 for the join element (coreInt 0x2813da34) |
-| `0x2814849c` | core_setSplitEnabled | H | (handle, dsp < 2, enabled, flag): core lock, 0x2813d4d0 = appDsp_setBlockBypass(core split element core+0x10AC+dsp*0x54, !enabled), notice 0x1205 (0x2813b5a4); caller ... |
+| `0x2814849c` | core_setSplitBypassed | H | (handle, dsp < 2, bypassed, source): core lock, sets the split element core+0x10AC+dsp*0x54 on = !bypassed through appDsp_setBlockBypass, notice 0x1205 (0x2813b5a4) |
 | `0x28148528` | core_isInputPosition | H | (position, pathBUsed): 0 / 20 -> 1; 10 / 30 (input B) -> pathBUsed != 0; else 0 |
 | `0x28148548` | core_isOutputPosition | H | (position, pathBUsed): 9 / 29 -> 1; 19 / 39 (output B) -> pathBUsed != 0; else 0 |
 | `0x28148568` | veneer_coreInt_valueToPacked | H | b.w 0x28143960 (8-byte {tag,u32} value -> packed 5-byte {tag,u32}) |
@@ -239,6 +267,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([helix
 | `0x28148b8c` | coreExt_getSplitDesc | H | hidden (no direct calls; reached from block_desc_get): (handle, dsp, out 0x34): ready, core lock, coreInt 0x2813cf80, block_recordToDesc |
 | `0x28148c2c` | coreExt_getJoinDesc | H | hidden, same for the join (coreInt 0x2813cfec) |
 | `0x28148dd0` | core_getBlockModelName | H | (handle, position, whichModelA, buf, len): block_desc_get then special names for model ids 0x100 Split A/B, 0x101 Split Y, 0x102 Split Crossover, 0x233 Split Dynamic ... |
+| `0x28148f08` | coreExt_isIoOptionAvailable | H | input sources 1/4/5 (Multi, Variax, Variax Magnetics) unavailable while any path input uses 13 (S/PDIF) and the reverse |
 | `0x28148ff4` | coreExt_mlistItemToDesc | H | (category, subcategory, item, out 0x34): model-list item -> desc; category 0xB (amp+cab) and 0xE (cab) subcat 1/3 get model B too (0xE cab category); used by ... |
 | `0x28149174` | coreExt_findNextModel | H | (core, entry, sameListOnly, path, out 0x34): from the block's current list position walks forward over available items (g_mlAvailability 0x284e6660\[path*19+cat\] ... |
 | `0x28149580` | core_nextModel | H | (handle, position, out 0x34, mode): core lock, coreExt_findNextModel with the block's entry. Caller app_28091f38 (inspector model knob) |
@@ -261,12 +290,16 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([helix
 | `0x2814aa58` | coreExt_resetParamToDefault | H | (core, element, paramRef, outPacked): default from the parameter record (0x28122308) or, for a block's Mic (0x805), the harness default (0x2811f244) ... |
 | `0x2814aca8` | core_resetParamToDefault | H | (handle, position, paramRef): core lock, 0x2814aa58, core_notifyParamChanged; no static callers (pointer or unused) |
 | `0x2814b238` | coreExt_stepGivenValue | H | (core, element, paramRef, delta, inout packed, accel): steps a caller-supplied value within the parameter's range (setting_step), does not set the DSP |
-| `0x2814b360` | core_stepGivenValue | H | (handle, position, paramRef, delta, inout packed, accel): core lock, 0x2814b238, and calls core_notifyParamChanged with the stepped value when it differs from the live ... |
+| `0x2814b360` | core_stepGivenValue | H | steps a caller-held value (Controller Assign min/max) and posts 0x1406 with it when it differs from the live value |
 | `0x2814b464` | core_loadModelDefault | H | (0x34 desc, out entry record): user default record for the model (dual: readUserDefault(idA, idB), else 0x28126f0c(idA)) |
 | `0x2814b488` | core_saveModelDefault | H | (0x34 desc, entry record): writeUserDefault (dual) or 0x28126f88, then hdi_PresetManagement_28104bd4(idA, idB, dual) persists it; no static callers |
 | `0x2814b4d0` | core_clearModelDefault | H | (0x34 desc): 0x281271f0 / 0x28127180, then hdi_PresetManagement_28104c0c; no static callers |
+| `0x28185240` | g_currentLayerIndex | H | current layer index byte (switch in 0x2809016c: 1, 5, 6, 8, 9, 11, 12) |
+| `0x2818ac18` | g_lastBankSent | H | Last bank LSB (setlist) sent at load done |
+| `0x281ee478` | g_presetReloadCb | H | S+0x5520, written once by presets_initStores (0x2810525e), never read |
 | `0x284c945c` | helixCore_libRefCount | H | libInit reference count |
 | `0x284c9460` | helixCore_registryMutex | H | mutex used by libInit / create / muteAll; byte +8 = library state (0 none, 1 starting, 2 ready); every API entry returns -0x2c unless it is 2 |
+| `0x284ca254` | flow0_rootMuteCount | H | DSP 0 root-mute nesting on this image (*(*0x282c69b0)+0xA8C); DSP 1 at 0x284d5678; 0 idle |
 | `0x284e0350` | coreApplyOrder | H | 20 positions in preset-apply order: 0, 9, 11..18, 10, 19, 1..8 (input A, output A, row-B blocks, split, join, row-A blocks); read from the unit SDRAM dump |
 | `0x284e03c0` | core_object | H | the single HelixCore object (0x5398 bytes), pointer at 0x284e5758; created by 0x2813c494 |
 | `0x284e66f8` | g_coreHandle | H | u32 core handle (instance id, 0 on the unit) returned by current_preset() |

@@ -112,8 +112,9 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([m0_us
 | `0x200047d0` | main | H | IRQ priorities, RIT, IPC, channels 0/2, mailbox handshake, waits for system words 0 and 1, appUSB_init |
 | `0x20004890` | nvic_enable | H | (irq, on) ISER/ICER |
 | `0x200048d4` | rit_isr | H | clears RIT flag, calls the RTOS tick |
-| `0x200048ec` | rit_init | H | RIT compare 0x7f7, IRQ 11 |
+| `0x200048ec` | m0_ritInit | H | RIT compare 0x7f7, CTRL 0xf (int, clear on match, run in debug, enable), NVIC 11 |
 | `0x20004924` | midi_timestamp | H | TIMER1 TC (0x40085008) |
+| `0x200049e0` | m0_timerCount | H | (n): TIMERn TC via table 0x20005854; used only for TIMER1 (MIDI time stamps) |
 | `0x200049f4` | m4core_isr | H | IRQ1: clears CREG M4TXEVENT, wakes mailbox reader/writer from the counters |
 | `0x20004a94` | mbx_read | H | reads one fill from 0x2000c400, read++, DMB, SEV |
 | `0x20004af8` | mbx_write | H | writes <=512 B fills to 0x2000c000, written++, DMB, SEV |
@@ -135,6 +136,10 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([m0_us
 | `0x20005714` | hidReportDescriptor | H | keyboard: 8 modifier bits + 1 key byte |
 | `0x200058c4` | uacInBuffers | H | 8 x 224 B capture packets (Floor -> host) |
 | `0x20005fc4` | uacOutBuffers | H | 8 x 224 B playback packets (host -> Floor) |
+| `0x20006800` | m0_tick64 | H | M0 RTOS 64-bit tick (RIT); 0x20006808 CYCCNT snapshot, 0x20006810 sum (no CYCCNT on the M0) |
+| `0x20006af8` | g_uac | H | M0 USB-audio object: +0x30/+0x38 dTD rings, +0x44 IN index, +0x50 u64 I2S words received, +0x58 u64 words sent to USB, +0x70 I2S started, +0x78 restart sem, +0x80 ... |
+| `0x20009510` | g_m0I2s | H | I2S driver state: +0 callback ctx (the UAC object), +8 tx word cb, +0xc rx slot cb, +0x10 error cb, +0x14 locked, +0x18 slot counter |
+| `0x20009530` | m0_timerCallbacks | H | M0 TIMER0..3 callback table; never filled, timer IRQs never enabled on the M0 |
 | `0x2000c000` | mbx_m0ToM4 | H | {u32 written, u32 read, u32 len, u8 data\[512\]} |
 | `0x2000c400` | mbx_m4ToM0 | H | same layout |
 | `0x2810f604` | ipc_sendSys | H | M4 ipc_send(0, type, value): type 0 serial, type 1 ready |

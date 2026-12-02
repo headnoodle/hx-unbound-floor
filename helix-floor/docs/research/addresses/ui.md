@@ -8,6 +8,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([ui.md
 | `0x10005864` | gpdma_startCopy | H | (list): programs ch7 from the first descriptor (the render task's post-flip copy) |
 | `0x100058d4` | gpdma_buildFillList | H | (list, maxBytes, dst, bytes): same with fixed source 0x10081b84 (no src increment) |
 | `0x10005958` | gpdma_startFill | H | (list, value): stores value at 0x10081b84, programs ch7 (0x400021e0) from the first descriptor, config 0xc001; polls only if ch7 has no callback |
+| `0x2807d45c` | ctrlAssignInsp_paintSnapshotControl | H | Snapshot\nControl knob: On when the controller entry's flag (+0x40 kind 0, +0x32 kind 1) is 0, Off when 1; only for sources 4..18 |
 | `0x280804a0` | bon_onClass5 | H | BON factory-test class 5 listener (only class-5 listener found); reports over MIDI |
 | `0x28083660` | g_gsCategoryNames | H | 6 x char\[0x12\] |
 | `0x28089820` | uiDisplay_dmaDoneCb | H | GPDMA ch7 completion callback: gives sem 0x2817300c |
@@ -53,11 +54,12 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([ui.md
 | `0x2808b6c0` | ui_scanDetectInputs | H | Every 10 ms tick (gated by byte 0x28175ad8 set by 0x2808c2b0): reads 4 GPIO inputs (GPIO0\[10\], GPIO1\[8\], GPIO7\[4\], GPIO6\[28\]); on a change posts {class 5, code ... |
 | `0x2808b788` | ui_panelCommTask | H | uiEvent.c task prio 0x41: reads uiComm 0x10002754, posts type-1 messages as events |
 | `0x2808b7e0` | ui_scanFootswitches | H | 13 switches, posts class 1 codes 0x20+k (1 press,2 rel,3 rel-before-hold,5 hold) |
-| `0x2808b8c0` | ui_scanTask | H | 10 ms task (no Ghidra function): volume pot (class 4, deadband 0.01) and the 3 pedals inline (same math as 0x2808bdc8); onboard pedal posts code 1 when toe state = 2 ... |
+| `0x2808b8c0` | ui_inputScanTick | H | 10 ms: footswitch scan 0x2808b7e0, detect inputs 0x2808b6c0, volume pot (0x100065f4 / 1023 -> class 4 code 0), expression pedals (class 6) |
 | `0x2808bca0` | ui_keyEvent | H | (code, down): press/hold/release state machine, posts class 1 |
 | `0x2808bdc8` | ui_readPedal | H | (pedal 0..2, float*) raw 10-bit ADC; before boot-ready raw/1023; after: 4-sample average, running min/max auto-range, v=(clamp(raw,1.1*min,0.95*max)-lo)/(hi-lo); invert ... |
+| `0x2808c034` | ui_isKeyDown | H | bit 'code' of 0x28175ad0; footswitch scan writes word 0x28175ad4 (codes 0x20+k) |
 | `0x2808c05c` | ui_setOutput | H | (id, v): id 0x2d.. -> GPIO output (id-0x2d) via table 0x10006570/74; 0x39 -> 3 bits on outputs 12..14; 0x3a -> GPIO5\[15\] (inverted) |
-| `0x2808c0a4` | ui_setPanelButtonLed | H | (keyCode, on): non-footswitch button LEDs (codes 0-5, 8, 0x1f TAP) mapped to LED ids for 0x10006558; not used for the footswitch rings |
+| `0x2808c0a4` | ui_setLed | H | key code -> LED id: 0->0, 1->1, 2->4, 3->2, 4->5, 5->3, 8->6, 0x1f->0xb; called from setting_set ids 0..5, 8, 0x1f |
 | `0x2808c1a4` | ui_addListener | H | (listener): name "unknown", list 0x281759d0 + 8*class |
 | `0x2808c1e4` | ui_addListenerNamed | H | (listener, name) |
 | `0x2808c248` | ui_removeListener | H |  |
@@ -148,11 +150,13 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([ui.md
 | `0x2808ee44` | gui_unlock | H |  |
 | `0x2808f724` | app_applyNav | H | view/layer/overlay switching from request mask 0x2818f830 |
 | `0x2808fe30` | app_onVolumePot | H | app-tk class 4 listener: code 0 -> global param 0x9d (157) = float (type 3) |
-| `0x2808fe58` | app_onTick | H | app-tk class 3 listener: ticks timed bypass actions (lists at 0x281807fc; +0x2c elapsed += 20, fire at +0x2a; set/toggle block bypass via 0x2813a7ec/0x2813a894) |
+| `0x2808fe58` | app_onTick | H | walks the 20 timed-bypass queues at 0x281807fc (ctrl model +0xac): +0x34 += 20 per tick; at >= +0x32: mode 0 toggle, 1 on, 2 on (mode 2 only when state 1, modes 0/1 only ... |
 | `0x2808ff54` | app_task | H | task 27, prio 59: created with entry 0 by app_taskSetup, entry set by app_init; runs app_postWork items |
 | `0x2808ffbc` | app_onJoystickTurn | H | app-ew class 2 listener: only code 7; if byte 0x28188dac set, sets 0x28188dad (read by editInsp knob listener and home view) |
 | `0x28090090` | layer_commonPaint | H | shared layer paint: draws the 6-knob parameter panel (0x280cc764) unless 0x28114aa0(); extra labels when the save view is up |
 | `0x280900d8` | app_onPedal | H | Class 6 listener: pedal code 0..2 -> src code+1; learn armed -> ctrl_learnFire(model,src,4); else ctrl_apply(model,src,0,value); then pedal-position popup on perform ... |
+| `0x280919d8` | app_keyListener | H | app key listener (not a Ghidra function): key 4 press arms 0x2818030c; knob release 12..17 while armed sets 0x2818074c; key 4 hold toggles Global EQ if armed, no knob ... |
+| `0x280925e8` | app_stepBlockModel | H | (dir) page-key chord on home: next (0x28149acc) / previous (0x2814a1a0) model for the selected block; before the first clears it (0x281392f4) |
 | `0x28092934` | app_isOverlay | H | (n 0..2) current overlay \[0x28185238\] == overlay node n (\[0x281855b8\], \[0x28185430\], \[0x28185498\]) |
 | `0x28092998` | app_reshowView | H | mask bit 0 |
 | `0x280929f8` | app_reshowLayer | H | mask bit 1 |
@@ -160,12 +164,16 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([ui.md
 | `0x28092b54` | app_requestView | H | (viewIdx 0..7) |
 | `0x28092bac` | app_requestLayer | H | (layerIdx 1..12) |
 | `0x28092c04` | app_requestOverlay | H | (overlayIdx 0..3) |
+| `0x28092d4c` | app_showConfirmPopup | H | nav bit 0x2000: show layer 9 over the current layer (previous kept) |
+| `0x28092d9c` | app_closeConfirmPopup | H | nav bit 0x4000: close layer 9, restore the previous layer |
 | `0x280931fc` | app_taskSetup | H | creates the app task, ir_init 0x2809c1a8, modelListModel_init 0x28126dd4, globals_init, variax init |
+| `0x280933bc` | app_init2 | H | bl 0x28104274 (b.w presetMgmt_init 0x28106000) at 0x280934cc |
+| `0x28093ed0` | g_spilloverLiveDsp | H | DSP (0/1) the Spillover preset is live on; read by 0x28091e88, flipped by 0x28091e94 from preset_load |
 | `0x280941c0` | globalSettings_valueText | H | FINDINGS: (id, value, out, size) |
 | `0x2809b790` | ir_setSlotHeader | H | (slot, hdr): copies 0x6c B into RAM table, rescans presence |
 | `0x2809b824` | ir_clearAll | H | DSP msg 0xf1 per slot, reformat store |
 | `0x2809b8dc` | ir_slotUsed | H | (slot0) -> file present |
-| `0x2809b918` | ir_lengthForClass | H | (class) -> 0x200/0x400/0x800 |
+| `0x2809b918` | ir_lengthForClass | H | only caller 0x280eea2c discards the result |
 | `0x2809b92c` | ir_slotName | H | (slot0, &ptr) -> 0x2818f8c8 + slot0*0x70 |
 | `0x2809b958` | ir_copySlotHeader | H | (slot0, out 0x6c) |
 | `0x2809b98c` | ir_renameSlot | H | (slot0, name) writes file, posts edit event 0x801 |
@@ -179,35 +187,47 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([ui.md
 | `0x2809c0d0` | ir_loadAll | H | boot: fills RAM table 0x2818f8c0 (128 x 0x70) |
 | `0x2809c1a8` | ir_init | H | emulated on a fake eMMC: rjfs_init + boot loop; every occupied IR file is rewritten each boot (seq +1, other copy) and sent to both DSPs |
 | `0x2809c250` | ir_reformat | H | ir_clearAll, restore from the msgpack store, ir_boot_load_all |
-| `0x2809e49c` | bypassAssign_build | H | (data, full) mode 0 knobs Switch/Type or Position/Wait/MIDI In/Behavior, icons 0x146, 0x136/0x137; mode 1 icons 0x116/0x117, 0x10d/0x10e; mode 2 confirm |
+| `0x2809e49c` | bypassAssignInspView | H | shows kind-2 fields Position (+0x31 %), Wait (+0x32 ms), Behavior (+0x36; names 0x2809f70c Toggle/Heel Down/Toe Down) |
+| `0x2809ecc4` | bypassAssign_onChange | H | data +0x3c change callback: rebuild on 5/0xa, 5/0x11, 3/0x13 for the selected block; back to layer 1 on 5/0xe or message 1/6 |
 | `0x2809f070` | bypassAssign_onKnob | H | knob 1 source, knob 2 type/position, knob 3 wait, knob 4 MIDI CC, knob 5 behaviour |
 | `0x2809f570` | bypassAssign_layerHandler | H | layer 12 handler (b 0x2809f574): show sets mode 0, inspector mode 0, resets the panel layout, builds; hide stops learn |
 | `0x2809f630` | bypassAssign_init | H | zeroes 0x48 B, +0x3c = 0x2809ecc4, +0x42 = 1 |
 | `0x2809f70c` | tbl_bypassBehaviour | H | u32\[3\] Toggle, Heel Down, Toe Down |
 | `0x2809f718` | tbl_bypassSourceNames | H | u32\[19\] None, FS1..FS12, EXP Toe, EXP Pedal 1-3, Variax Vol, Variax Tone |
 | `0x280a0abc` | ccInsp_layerHandler | H | layer 6: encoder 0x2809fea4, keys 0x280a07b4, builders 0x280a09f8 / 0x280a070c |
+| `0x280a5ee4` | ctrlAssign_build | H | layer 11 (data 0x281806d0): mode 0 -> 0x2807c860 / 0x2807ccc4 (page 0) or 0x2807d45c (page 1); mode 1 icons 0x11e/0x11f, 0x113/0x114; mode 2 "Clear all controllers?" |
+| `0x280a6520` | ctrlAssign_onKey | H | ACTION toggles mode 1 (stops learn); 6/7 switch page 0/1 (page 1 only for sources 4..18); mode 1 knob 1 clear block, knob 2 -> mode 2; knob 6 learn start/stop or clear ... |
 | `0x280a6d6c` | ctrlAssign_layerHandler | H | layer 11 handler: listeners 0x280a6c84 (encoder) / 0x280a6520 (keys), learn callback 0x280a64f0, builds via 0x280a5ca0 / 0x280a5ee4 |
 | `0x280ab060` | editInsp_knobTurned | H | (view, knob, delta, accel) -> 0x2814b134 for block params |
 | `0x280ab950` | editInsp_setMode | H | (view, mode) +0x60 = mode, redraws the home title; mode 3 arms a 300-tick timeout |
 | `0x280ab970` | editInsp_prepareFsAssign | H | (view, fs) +0xa6 fs, +0xa7 Replace(0)/Merge(1), +0xa8 Latching/Momentary from the fs model; called from the performance overlay (0x280b7fd8) |
-| `0x280abe2c` | editInsp_buildTitle | H | (desc, typeInfo) title 1 category name/colour, icon A, title 2 model/favourite/split/IR name (trimmed to 789 px), icons B/C; learn / assign texts |
+| `0x280abe2c` | editInsp_buildTitle | H | for block category 0x0F reads the Index parameter and shows ir_slotName (0x2809b92c, its only caller) as the title, or the empty text if ir_slotUsed is 0 |
 | `0x280ac17a` | hook_titleCategoryName | H | BL 0x280cd274 (title 1) with the category name |
 | `0x280ac1b4` | hook_titleModelName | H | BL 0x280cd30c (title 2) with r0 = sb = model / IR name buffer (64 B) |
 | `0x280acb44` | editInsp_buildActionPanel | H | mode 1: 2 pages; knobs Copy, Paste, Clear, Clear all, Snapshot Bypass (On/Off value), Favourite; page 2 model defaults |
 | `0x280ad17c` | editInsp_showParam | H | (view, k, paramIndex, desc, withName): value text (brackets when a controller owns it), bar, markers, colours, name; rebuilds the title for IR slot params |
 | `0x280ad36c` | hook_knobValueBracketed | H | BL 0x280cde30 with r0 = knob, r1 = bracketed value text (sp+0x60), r5 = desc, \[sp+0xa4\] = param index |
 | `0x280ad4c8` | hook_knobValuePlain | H | BL 0x280cde30 with r0 = knob, r1 = value text (r7 = sp+0x4c, 17 B), r5 = desc, \[sp+0xa4\] = param index |
+| `0x280ad634` | editInsp_buildOutput | H | Output block panel: 5 pages for Multi (1) or Digital (9) outputs, else 1; page 0 params 0-1; pages 1-4 L6 Link Powercab / DT settings, index Remote*18 + Select*6 + k ... |
+| `0x280ad910` | editInsp_buildInput | H | Input block panel: pages by input source (None 1/no knobs, Multi 4, Guitar 1, Variax 4, others 1); page 0 knobs 1-3 params 0-2, knob 4 setting 30 Guitar In-Z and knob 5 ... |
 | `0x280adca8` | editInsp_build | H | (view, full) switch on mode 0..5; mode 0: pages, title, 6 knobs, title meter by HelixCoreMetering_2814e0f8; ends with a layer redraw |
 | `0x280ae688` | editInsp_onTick | H | +0x9c countdown -> rebuild; +0xa0 countdown -> leave mode 3 |
 | `0x280ae6d8` | editInsp_onKnob | H | mode 0: turn (press+turn after 3 counts = snapshot-assign step); mode 1 knob 5 snapshot bypass; mode 3 knobs 3/4; mode 5 knob 3 reorder favourite; code 7 joystick model ... |
 | `0x280ae990` | editInsp_settingToKnob | H | (view, settingId, &k) finds which knob of the current page shows a setting (I/O blocks) |
 | `0x280aed2c` | editInsp_onSettingChange | H | Variax setting change on input page 1 -> 0x280ab4ac |
 | `0x280aeda0` | editInsp_onCoreChange | H | core/preset notifications: preset load, block/model changes (page 0, knobs hidden 20 ticks), kind 6 param change -> 0x280ad17c for that knob, kind 9 setting -> 0x280ab4ac |
-| `0x280afcd0` | editInsp_pageLeft | H | release of key 6 in the inspector: page +0x62 - 1 (or other block at page 0); with 7 held: chord |
-| `0x280afde4` | editInsp_pageRight | H | release of key 7: page + 1 while < pageCount-1 (+0x63) |
+| `0x280afcd0` | editInsp_pagePrev | H | previous page (mirror of 0x280afde4); CC 81 <= 63 |
+| `0x280afde4` | editInsp_pageNext | H | next parameter page of the selected block (other model of a dual block at the end; model step with +0x93 on view 0); called by CC 81 >= 64 |
 | `0x280afffc` | editInsp_onKey | H | class 1: hold 12..17 Controller Assign; release 12..17 reset/toggle, with BYPASS held remove the controller; ACTION modes; mode 1..5 knob-press actions; 6/7 pages; Home ... |
 | `0x280b1740` | editInsp_layerHandler | H | layer 1 handler (b 0x280b1744): show registers encoder/key/tick listeners, refreshes the browser availability, builds the panel; hide removes them |
 | `0x280b1858` | editInsp_init | H | zeroes the 0xac-byte data, +0x58 = 0x280aeda0, +0x5c = 0x280aed2c |
+| `0x280b1878` | tbl_outputL6Page3 | H | u16\[3\]\[3\]\[6\]: DT Remote 0x144, DT Select, Channel, Topology, Power Amp, Tube Config |
+| `0x280b18e4` | tbl_outputL6Page4 | H | u16\[3\]\[3\]\[6\]: Reverb, Rev Mix, 12AX7 Boost, Feedbk Cap, B+ Voltage, 0x17e (unused 6th) |
+| `0x280b1950` | tbl_outputL6Page1 | H | u16\[3 Remote\]\[3 Select\]\[6\]: Powercab Remote, Mode, Flat Voicing, Speaker Select, Type, DI mic (per-preset or global ids) |
+| `0x280b19bc` | tbl_outputL6Page2 | H | u16\[3\]\[3\]\[6\]: Mic Dist, User IR, Low Cut, Hi Cut, Flat Level (+Powercab Mode 1..4 by mask 0x1001001), Color |
+| `0x280b1a28` | tbl_inputVariaxP1Global | H | u16\[6\] 0x21..0x26 (Variax Settings, Global Model, Volume, Tone, Lock, Tuning); preset version 0x280b1a4c (0x21, 0x2d..0x31) |
+| `0x280b1a34` | tbl_inputVariaxLevelsGlobal | H | u16\[6\] Global String Level 6..1 (0x6e..0x69); preset version 0x280b1a58 (0x74..0x6f) |
+| `0x280b1a40` | tbl_inputVariaxStringsGlobal | H | u16\[6\] Global String 6..1 (0x2c..0x27); preset version 0x280b1a64 (0x37..0x32) |
 | `0x280b91c8` | perfView_init | H | zeroes 0x118 B, mode bytes, tick listener 0x280b712c |
 | `0x280b92a8` | fsPedalEdit_onPedal | H | class 6: the EXP pedal sets the selected parameter (or setting for I/O blocks) |
 | `0x280b986c` | fsPedalEdit_step | H | (data, dir) steps the selected parameter via core_adjustParam (no detent) or a setting |
@@ -215,12 +235,18 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([ui.md
 | `0x280ba0f8` | fsPedalEdit_select | H | (data, fs) selects a parameter, lights its ring |
 | `0x280ba700` | fsPedalEdit_refresh | H | redraws all six parameter strips and the page strips |
 | `0x280bb1e4` | fsPedalEdit_onKey | H | FS1-6 select parameter (hold: alternate form), FS7 back to overlay 1, FS8/9 page, FS10/11 value -/+ (hold repeats), FS12 exit, hold FS12 save + exit |
-| `0x280bb4cc` | fsPedalEdit_overlayHandler | H | overlay 2 show: listeners keys 0x280bb1e4, EXP 0x280b92a8, tick 0x280b9bb4; strips 6..11 BACK, page, page, VALUE-, VALUE+, EXIT; rings off; hide restores |
+| `0x280bb4cc` | fsPedalEditView_handler | H | overlay 2 (node 0x28185498): registers its own class 1/6/3 listeners; while current, app_onPedal skips ctrl_apply |
 | `0x280bb8f4` | fsPedalEdit_init | H | init of the overlay 2 data 0x28185434 |
+| `0x280bbb1c` | fsBlockPick_onChange | H | data +0x1c: preset-manager message 1/6 -> overlay 3 (back to the previous overlay) |
+| `0x280bbd8c` | fsBlockPick_build | H | item list (+0x38, count +0x34): blocks of path 1/2 (active path only under spillover), inputs, split/Input B, outputs, merge/Output B; 10 per page on FS7-11 then FS1-5 ... |
+| `0x280bc2f8` | fsBlockPick_overlayHandler | H | overlay 1 show: rings off, 40 ms, view 0 + layer 1, key listener 0x280bbba4, strips 0x280bc1e4, list 0x280bbd8c; hide removes listener, rings off |
+| `0x280bc3a8` | fsBlockPick_init | H | zeroes 0xec B; +0x1c = 0x280bbb1d, +0x2c = 0x280bc199 |
 | `0x280c235c` | globalEQInsp_onEncoder | H | knob turn (mode 0, knob<=6) -> 0x280c236e: setting_step on the page's ID and write via 0x28150914 source 1 |
 | `0x280c2cd8` | globalSettings_slotToId | H | (insp, slot) -> setting ID from page tables |
 | `0x280c2da4` | globalSettings_paintSlot | H | FINDINGS |
+| `0x280c36bc` | gsPage_onKnobPress | H | GS page knob press: reset setting (0x28150930); ID 128 -> confirm kind 6 popup; ID 15 -> 16 unless Tempo Select = 2; 14/15 ignored while 0x2818a32c |
 | `0x280c3838` | gsInsp_onKey | H | GS inspector class 1: press+release 6/7 page left/right (bounded by g_gsPageCounts), 5 toggles mode +0x44 (factory-reset page) |
+| `0x280c3b16` | gsPage_onKnobTurn | H | GS page knob turn: step (0x28150cb0); ID 128 up from 0 -> confirm kind 5, down from 1 -> kind 6; same tempo rules |
 | `0x280c3d24` | globalSettings_pageLayerHandler | H | layer 4 (data 0x281887fc) |
 | `0x280c3e74` | g_gsPageCounts | H | u32\[6\] {4,2,2,1,1,1}: the GS inspector key listener stops page-right there (via literal 0x280c3b00) |
 | `0x280c3e8c` | g_gsPrefsTable | H | Preferences IDs (2 pages) |
@@ -257,7 +283,10 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([ui.md
 | `0x280cb84c` | modelListView_paint | H | view 6 paint |
 | `0x280cba0c` | modelListView_handler | H | view 6 show/hide handler |
 | `0x280cc1bc` | modelListView_init | H | (data = 0x28188eb8, literal 0x280936dc): zero 0x142c bytes, build rects/images/lists, register core-notify 0x280c9d78 |
+| `0x280cc698` | tbl_browserInputMap | H | u8\[17\] identity: browser input list position = input source byte (0 None, 1 Multi, 2 Guitar, 3 Aux, 4 Variax, 5 Variax Magnetics, 6 Mic, ...) |
+| `0x280cc6ac` | tbl_browserOutputMap | H | u8\[13\] identity: 0 None, 1 Multi, 2-4 Path 2A/2B/2A+B, 5 1/4", 6 XLR, 7 Send 1/2, 8 Send 3/4, 9 Digital, 10-12 USB |
 | `0x280cc6bc` | panel_endMessageNow | H | clears the message ticks, shows titles 1/2 and icon A (B/C if their flags 0x281b9564/5), hides title 3 and the message icon, re-shows the layer, asks for a layer redraw |
+| `0x280cc74c` | panel_onTick | H | class-3 listener: if ticks 0x281b97dc != 0, decrement; at 0 tail-call 0x280cc6bc |
 | `0x280cc764` | panel_paint | H | paints the panel: knob icons, title icons, page bar, titles, names, values, bars, title meter; only dirty+visible widgets |
 | `0x280ccba4` | panel_invalidateAll | H | marks every panel widget dirty |
 | `0x280ccc68` | panel_hideAll | H | hides the three meter bars, the meter picture, title icons, all knob labels, bars and knob icons |
@@ -272,6 +301,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([ui.md
 | `0x280cce6c` | panel_titleIconC_afterTitle2 | H | moves icon C 11 px after title 2 |
 | `0x280ccea4` | panel_knobIcon_setImage | H | (k, picture) icon 0x281b8e28+0x24k at (65+134k, 395) anchor 1 |
 | `0x280cceb8` | panel_isMessageUp | H | true while 0x281b8913 or the message ticks 0x281b97dc are set |
+| `0x280cced8` | panel_showTitleMessage | H | (text) title takeover; caller: thunk 0x28091edc from editor begin-session 0xFF ("Transferring data -- please wait..."); end-session 0xFE restores via 0x28091ee0 -> ... |
 | `0x280cd09c` | panel_restoreTitle | H | undoes 0x280cced8: restores the saved title widgets and icons, clears 0x281b8913 |
 | `0x280cd194` | panel_flashMessage | H | (text, ms): hides titles 1/2 and icons, shows text in title 3 with icon 0x281b8a08, message ticks = ms/10 + 1 |
 | `0x280cd240` | panel_endMessage | H | if a message is up, restores the title (also via 0x280cc6bc) and re-shows the layer |
@@ -316,12 +346,22 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([ui.md
 | `0x280cdfc4` | pageBar_setIndex | H | (i) mark x = i * width; full width when count < 2 or i >= count |
 | `0x280ce02c` | panel_resetStyle | H | re-applies colours/fonts of the page bar, titles, names, bars and values, hides knob icons |
 | `0x280ce260` | panel_init | H | app init: builds all panel widgets (positions in findings.txt part 2), registers the tick listener 0x281b97c0 |
+| `0x280ce8c8` | insp_colourKnobPaint | H | shows the footswitch (kind 1) or snapshot (kind 2) colour on knob 4: position idx/11, text 0x280bdee4 (colour name) |
+| `0x280ce94c` | saveInsp_buildCommon | H | common icons: knob 1 cancel 0x15a, 2 0x130, 3 0x134, 6 save 0x154 / OK 0x13a; knob 4 icon 0x148/0x149 for kinds 1/2 |
 | `0x280cf364` | saveInsp_layerHandler | H | layer 3: encoder 0x280ceea4, keys 0x280cf024, builder 0x280cec00 (custom label / snapshot name removal prompts) |
+| `0x280d02ac` | setlistInsp_onKnob | H | knob 3 moves the preset within the setlist (0x2810484c, setting 28); knob 5 steps the snapshot |
+| `0x280d05e4` | setlistInsp_build | H | layer 5 by setlist-view mode +0x6c: 0 rename; 1 rename / move preset / rename preset / Select Snapshot / snapshot name; 2 copy-paste snapshot; 4 confirm copy |
+| `0x280d0824` | setlistInsp_onKey | H | knob presses per mode (save kinds 4 setlist, 3 preset, 2 snapshot name; snapshot copy 0x280d9570); ACTION -> mode 2 / back to 1 |
 | `0x280d09e8` | setlistInsp_layerHandler | H | layer 5: listeners "slinsV-enc" 0x280d02ac and "slinsV-sw" 0x280d0824, title icon 0x1aa, builder 0x280d05e4 |
+| `0x280d1ac4` | sfModel_hasInputB | H | (model, path) grid +0x27+path |
+| `0x280d1ad4` | sfModel_hasOutputB | H | (model, path) grid +0x29+path |
 | `0x280d5ef4` | homeView_refresh | H | FINDINGS |
 | `0x280d6be8` | homeView_paint | H | view 0 (signalFlowView) |
 | `0x280d735c` | homeView_handler | H | view 0 |
+| `0x280d854c` | confirm_onTick | H | +0x10 countdown (400); at <= 0 closes the popup (0x28092d9c) and ends any message |
 | `0x280d870c` | confirm_setKind | H | (data, kind) +0x1c |
+| `0x280de194` | tunerInsp_build | H | page map 0x280dee8c: page 0 Input, Output, Reference, Type, Trails, Offsets; page 1 Offset String 6..1; names 0x280dedcc |
+| `0x280de9d0` | tunerInsp_onKnob | H | steps the item, clamped to min 0x280dee5c / max 0x280dee2c tables (Reference 425..455, offsets -25..25) |
 | `0x280dea60` | tunerInsp_layerHandler | H | layer 7: encoder 0x280de9d0, keys 0x280de930, title "Tuner" grey 808080, icon 0x203, 2 pages; pushes tuner settings to the core on show |
 | `0x280f8250` | ui_blockTypeInfo | H | (type 0..25, out 0x2c) |
 | `0x280f827c` | ui_categoryInfo | H | (cat 0..18, out 0x2c): name, colours, icons |
@@ -369,6 +409,9 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([ui.md
 | `0x2814b604` | mlist_updateAvailability | H | writes item+0x28 and 0x284e6660 per block |
 | `0x2814babc` | mlist_refreshForBlock | H | lock + 0x2814b604 |
 | `0x2814bb30` | mlist_initAvailability | H | boot (app init 0x28093962): all items available, sub bits for non-empty lists, item+0x2c = DSP cost (block_cost_get) |
+| `0x2814e04c` | coreMeter_getRange | H | (preset, pos, &min, &max) from +0x4a8c/+0x4a90; the inspector maps -min 18/30/42/90 to range 1..4 |
+| `0x2814e0f8` | core_modelHasGainMeter | H | (preset id) true when the model's info has a gain-reduction meter (type 5, count > 0) |
+| `0x2814e2f0` | coreMeter_setupForBlock | H | fills core meter record +0x4a7c: finds DSP output "GainEvent" (0xe6) or Low/Mid/High (0x3e1/0x3df/0x3e0); copies min/max to +0x4a8c/+0x4a90; +0x4a8a = three bars |
 | `0x28173654` | g_backBufferIndex | H |  |
 | `0x281737a0` | g_overlayList | H | head of the overlay node list (overlay_register) |
 | `0x281739e0` | g_layerList | H |  |
@@ -390,13 +433,14 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([ui.md
 | `0x28188e54` | g_menuLayer | H | layer 2 data: +4 shown, +8 key listener |
 | `0x28188e78` | g_menuLayerNode | H | layer 2 node variable (nav switch 0x2808f724 case 2) |
 | `0x28188eb8` | g_modelListView | H | view data struct |
-| `0x2818a32c` | g_navRequestedOverlay | H |  |
+| `0x2818a328` | g_prevOverlayNode | H | applyNav stores the outgoing overlay node here when overlay 0 or 1 replaces another; nav overlay 3 = show it again |
+| `0x2818a32c` | g_midiClockExternal | H | 1 while incoming MIDI clock drives the tempo (set by the clock start / tempo listeners, cleared by stop and clock event kind 1); read by mode_flag_get 0x2809305c, editor ... |
 | `0x2818a32e` | g_navRequestedLayer | H |  |
 | `0x2818c21c` | g_homeView | H | home view struct 0x19bc B (layout in findings.txt part 1) |
 | `0x2818f830` | g_navRequestMask | H |  |
 | `0x2818f8b8` | g_irMutex | H | IR table mutex |
 | `0x2818f8c0` | g_irTable | H | 128 x 0x70: +0 ch,+1 lenClass,+4 checksum,+8 name\[64\],+0x49 id\[33\],+0x6c present |
-| `0x281b8912` | g_panelTitleTaken | H | u8: title owned by 0x280cced8; the title setters ignore calls while set |
+| `0x281b8913` | g_panelTitleTaken | H | u8 flag set while the editor session (or another caller of 0x280cced8) holds the title |
 | `0x281b8914` | g_pageBarLine | H | rect (0,350) 800x1 grey |
 | `0x281b8930` | g_pageBarMark | H | rect y 350, 2 px, white, width 800/pages |
 | `0x281b899c` | g_panelTitleIconA | H | image (25,359) anchor 1 |
