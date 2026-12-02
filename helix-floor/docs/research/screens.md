@@ -10,8 +10,10 @@ behind the parameters is in [helixcore.md](helixcore.md); footswitch records are
 [footswitches.md](footswitches.md), Controller Assign and Command Center in [controllers.md](controllers.md), text
 and fonts in [fonts.md](fonts.md), picture numbers in [pictures.md](pictures.md).
 
-Everything here was read offline. The panel layout and the Menu screen were also **emulated**: the stock panel
-paint was run on the stock code in an emulator and every widget position, font and colour below was seen drawn.
+Everything here was read offline except where a claim is tagged [inferred]. The panel layout and the Menu screen
+were also **emulated**: the stock panel paint was run on the stock code in an emulator and every widget position,
+font and colour below was seen drawn. The UI tick (event class 3) is 10 ms ([ui.md](ui.md)), so N ticks are a
+little over N / 100 s.
 
 ## At a glance
 
@@ -89,17 +91,24 @@ flowchart TD
     Low / Mid / High trio for the 3-band compressor, which gives three bars) and keeps its min and max (`+0x4a8c` /
     `+0x4a90`, read by `0x2814e04c`). The inspector maps -min = 18 / 30 / 42 / 90 to range 1..4. In the model
     database those minimums are -18, -30, -42 (compressors) and -90 (gates), all with max 0, so the range is the
-    meter's floor; that the unit is dB is [inferred].
+    meter's floor.
+  - **Bar math** [verified offline]: the inspector's meter notice (`0x280aeda0`, code from `0x280af416`) takes the
+    record's value `+0xc`, max `+0x10` and min `+0x14`: fraction = (value - min) / (max - min), capped at 1 and set
+    to 0 below 0.025; the bar shows 1 - fraction (one bar per band for the 3-band compressor). So the bar is linear
+    in the DSP's value between min and max.
+  - The scale pictures `0x20f..0x212` (260 x 13) are linear scales from -18, -30, -42 or -90 up to 0, with no unit
+    printed, and the model database gives these outputs no unit. A negative range ending at 0 fits a gain in dB,
+    but neither the pictures nor the code name the unit [inferred: dB; open question 4].
   - Input blocks use mode 6, range 4 (the input gate's meter); Output blocks mode 2.
 - **Temporary messages.** [verified offline] `0x280cd194(text, ms)` hides titles 1 and 2 and their icons, shows the
-  text in the message label with its icon, and sets `0x281b97dc` to ms / 10 + 1 ticks. The panel's tick listener
-  (node `0x281b97c0`, handler `0x280cc74c`) decrements it on every 10 ms tick while it is non-zero; at zero it calls
-  `0x280cc6bc`, which clears it and puts the title back. The stock code uses it for "DSP Full!" (2 s), the model-defaults
-  messages (1 s) and the controller errors. `0x280cd240` ends a message early; `0x280cceb8` tells whether one is up.
-  `0x280cced8(text)` / `0x280cd09c` take over and restore the title for longer (flag `0x281b8913`; the title setters
-  ignore calls while it is set). The editor session uses them: its begin-session command (`0x280ee1ec`, through
-  `0x28091edc`) shows a "transferring data, please wait" message and its end-session command restores the title
-  (`0x28091ee0` -> `0x280cd09c`).
+  text in the message label with its icon, and sets `0x281b97dc` to ms / 10 + 1 ticks. The panel's tick listener (node
+  `0x281b97c0`, handler `0x280cc74c`) decrements it on every 10 ms tick while it is non-zero; at zero it calls
+  `0x280cc6bc`, which clears it and puts the title back. The stock code uses it for "DSP Full!" (2 s), the
+  model-defaults messages (1 s) and the controller errors. `0x280cd240` ends a message early; `0x280cceb8` tells
+  whether one is up. `0x280cced8(text)` / `0x280cd09c` take over and restore the title for longer (flag `0x281b8913`;
+  the title setters ignore calls while it is set). The editor session uses them: its begin-session command
+  (`0x280ee1ec`, through `0x28091edc`) shows a "transferring data, please wait" message and its end-session command
+  restores the title (`0x28091ee0` -> `0x280cd09c`).
 - **Whole-panel calls.** [verified offline] Hide everything `0x280ccc68`, mark everything dirty `0x280ccba4`,
   re-apply the stock colours and fonts `0x280ce02c`, re-apply the stock positions too `0x280cd450` (layers 11, 12 and
   the Global Settings page use it).
@@ -174,13 +183,18 @@ its listeners, refreshes the browser availability and builds the panel; on hide 
   - Knob k shows parameter page x 6 + k: the value text from the core (`0x2814a834`, see
     [helixcore.md](helixcore.md)) in the category colour, in [brackets] when a controller owns it (`0x280a80fc`),
     min / max markers on the bar for non-snapshot controllers, the name in white.
-  - Knob actions: turn = step the parameter (`0x280ab060` -> `core_adjustParam`, with detent); press and release =
-    back to the default (`0x2814aca8`), or for parameters with an alternate form (info flag `+0x2b`) `0x2814a3dc`:
-    `0x2814a238` finds a companion parameter of the knob's parameter (`0x28124218`) and writes the logical NOT of
-    its bool value (that the companion is the ms / note-sync switch is [inferred]); **press and turn** (after 3
-    counts) = assign the parameter to Snapshots (`0x280a8d68` / `0x280a83dc`, source 19), then step; **hold** = Controller Assign (layer 11, the
-    parameter index in its data `+0x42`); BYPASS held + knob press = remove the parameter's controller
-    (`0x280a8cd4` / `0x280a9454`).
+  - Knob actions: turn = step the parameter (`0x280ab060` -> `core_adjustParam`, with detent).
+  - Press and release = back to the default: `0x2814aca8`, called from the block inspector's code at
+    `0x280b143e`.
+  - For parameters with an alternate form (info flag `+0x2b`) the press and release instead calls `0x2814a3dc` (at
+    `0x280b0d92`; the footswitch parameter edit overlay calls it at `0x280bb2e2`): `0x2814a238` finds the knob
+    parameter's tempo-sync companion (`0x28124218`) and writes the logical NOT of its bool, so the press switches
+    the parameter between a time value and note sync. The lookup reads the parameter's "sync" meta value: 1 gives
+    the companions TempoSync1 / SyncSelect1, 2 gives TempoSync2 / SyncSelect2 (symbol numbers `0xc3` / `0xa0`
+    and `0x22c` / `0x22b` in the model database).
+  - **Press and turn** (after 3 counts) = assign the parameter to Snapshots (`0x280a8d68` / `0x280a83dc`, source
+    19), then step; **hold** = Controller Assign (layer 11, the parameter index in its data `+0x42`); BYPASS held +
+    knob press = remove the parameter's controller (`0x280a8cd4` / `0x280a9454`).
   - Keys 6 / 7 turn pages (`0x280afcd0` / `0x280afde4`); at the first / last page of a dual block they move to the
     other half (not on the input B / output B positions). Releasing one while the other is held, on home, steps the
     block's model (7 next, 6 previous, `0x280925e8`). The joystick wheel changes the model (`0x28091f38`) exactly in
@@ -239,10 +253,26 @@ The change callback rebuilds on changes of the selected block (5 / `0xa`, 5 / `0
 
 - **Main**: knob 1 Switch (None, the 12 footswitches, the EXP toe switch, EXP pedals 1..3, Variax volume and tone;
   table `0x2809f718`); knob 2 Type Latching / Momentary for a footswitch, or Position (%) for a pedal; knob 3 Wait
-  (ms) and knob 5 Behavior (Toggle, Heel Down, Toe Down; `0x2809f70c`) for a pedal; knob 4 MIDI In CC or Off (not for
-  the looper). Knob 5's icon (`0x146`) opens the custom label (save view + layer 3); knob 6 (`0x136` / `0x137`)
-  starts learn: the next switch, pedal, Variax knob or MIDI CC is taken [inferred: the learn path is not read].
-  Input, Output, Merge and empty blocks are greyed.
+  (ms) and knob 5 Behavior (Toggle, Heel Down, Toe Down; `0x2809f70c`) for a pedal; knob 4 MIDI In CC or Off (not
+  for the looper). Knob 5's icon (`0x146`) opens the custom label (save view + layer 3); knob 6 (`0x136` / `0x137`)
+  starts learn (below). Input, Output, Merge and empty blocks are greyed.
+  - **Wait**: the app adds 20 to the entry's counter per 10 ms tick, so a wait of N takes effect after about N / 2
+    ms, not N ms ([controllers.md](controllers.md)).
+  - **MIDI In CC**: the assigned CC bypasses the block for values 0..63 and turns it on for 64..127
+    ([controllers.md](controllers.md)).
+- **Learn** (knob 6, key `0x11` in `0x2809ed38`) [verified offline]. In mode 0, when not learning and a real block
+  is selected (not input A, output A / B or a separate input B), it arms two learns at once: the controller
+  model's (`0x280a80cc`: callback `0x2809f038`; `+0x2558` = 1 active, `+0x2559` = 2 meaning Bypass Assign) and
+  the footswitch model's (`0x280be60c`: callback `0x2809f054`, `+0x14` = 1). A second knob 6 press, ACTION or a
+  selection change (3 / `0x13`) stops both. Whichever control arrives first is taken:
+  - a footswitch (performance view `0x280b7a04`): the footswitch model's learn makes it a stomp-mode switch for
+    the block (`0x280bfc8c`), or shows one of three refusal messages (too many assignments, and two cases where
+    the switch cannot take this block or the looper); a switch in another mode cancels;
+  - an expression pedal move (`0x28090144`), a Variax volume or tone knob (`0x280a98e0`, sources 4 / 5) or a MIDI
+    CC on the receive channel (`0x280c8720`, source 18): all through `0x280a9110` / `0x280a8730` (bypass
+    assignment). CC 0..3, 32 and 49..81 are refused with a "reserved for global functions" message.
+  - Controller Assign's learn uses the same controller-model path with `+0x2559` = 0; `0x280a9110` refuses a
+    footswitch (sources 6..17) that the footswitch model already owns.
 - **ACTION** toggles mode 1: knob 1 clears this block's assignment, knob 2 asks to clear all (mode 2: knob 1
   cancel, knob 6 clear all).
 
@@ -251,10 +281,17 @@ The change callback rebuilds on changes of the selected block (5 / `0xa`, 5 / `0
 - **Layer 9** [verified offline]: the kind byte `+0x1c` (`0x280d870c`) picks the question: 0 copy a snapshot, 1 swap
   two snapshots, 2 swap two footswitches' assignments, 3 swap the up and down footswitches, 4 clear all favourites,
   5 remove path 2 to allow preset spillover, 6 the preset must be reloaded. Knob 1 cancels, knob 6 confirms (key
-  listener `0x280d8594`). Its tick `0x280d854c` counts `+0x10` down from 400 (4 s) and at zero closes the popup
-  (nav bit `0x4000`, `0x28092d9c`) and ends any message. Besides the normal layer request it can be shown as a
-  popup over the current layer (`0x28092d4c`, nav bit `0x2000`); the Global Settings Preset Spillover knob does
-  this.
+  listener `0x280d8594`). Its tick `0x280d854c` counts `+0x10` down from 400 (a little over 4 s) and at zero
+  closes the popup (nav bit `0x4000`, `0x28092d9c`) and ends any message. Besides the normal layer request it can
+  be shown as a popup over the current layer (`0x28092d4c`, nav bit `0x2000`); the Global Settings Preset
+  Spillover knob does this.
+- **Its handler** `0x280d8894` [verified offline]:
+  - Show: registers the key listener (`+0x20`, `0x280d8594`, class 1) and the tick (`+0x3c`, `0x280d854c`, class
+    3), sets the countdown to 400, hides all six knob columns, sets title icon `0x20d` and title 1 to the question
+    (snapshot numbers from `+0xc` / `+0xd`, shown counting from 1), puts icon `0x15a` on knob 1 and `0x13a` on
+    knob 6, and ends any message.
+  - Show while already up: rebuilds only the title (kind 6 then asks to reload for the path 2 change).
+  - Hide: removes both listeners.
 
 ### Controller Assign (layer 11)
 
@@ -270,7 +307,11 @@ index, `+0x43` source, `+0x44` CC number, `+0x48` page, `+0x4b` set when the blo
 - **Page 1** (`0x2807d45c`, sources 4..18 only; keys 6 / 7 switch): knob 1 Snapshot Control On / Off.
 - **ACTION** toggles mode 1 and stops learn: knob 1 clears this block's controllers (icon `0x11e` / `0x11f`), knob 2
   asks to clear all (mode 2, icon `0x113` / `0x114`); mode 2: knob 1 cancel, knob 6 clear all (`0x280a968c`).
-- The page bar's count adds a second term that is not decoded [inferred: open question 2].
+- **Page count** (`0x280a5ee4`) [verified offline]: an assignment has 1 page when its source is below 4 (None, EXP
+  1..3) or 19 (Snapshots), else 2 (the Snapshot Control page). For a dual block the bar adds the other half's
+  pages for the matching parameter (found with `0x280926dc`, `0x28148088` and `0x280a80fc`; kept at `+0x49`), and
+  on half B the mark is moved on by half A's pages (`+0x48` = page). An empty block gives count 0 (a full-width
+  mark). That descriptor byte 0 is the "has a second model" test is [inferred] (open question 2).
 
 ### Save, setlist, Command Center and tuner inspectors
 
@@ -293,8 +334,13 @@ index, `+0x43` source, `+0x44` CC number, `+0x48` page, `+0x4b` set when the blo
 - **Command Center inspector (layer 6).** [verified offline for the layout] Knob 1 Command (the type); the next
   knobs are that command's fields, named by the command model (`0x280a2b84`), six per page for the instant slots
   (below 6) or five for footswitch slots, where knob 6 is the custom-label icon (`0x146` / `0x147`); CC Toggle
-  types show Initial Val and Toggle Val. Builders: `0x280a02f4` main, `0x280a05c0` Action panel [inferred: read in
-  part], `0x280a070c` dispatch and the "clear all Command Center assignments" question.
+  types show Initial Val and Toggle Val. Builders: `0x280a02f4` main, `0x280a05c0` Action panel, `0x280a070c`
+  dispatch and the "clear all Command Center assignments" question.
+  - **Action panel** `0x280a05c0` [verified offline for the icons]: no page bar; the title icon by the command type
+    (`+5`, table `0x280a06dc`); knobs 1..5 show icons, knob 6 is hidden. The icons depend on the slot record's bytes
+    `+6`, `+7`, `+8` and the command model's tests `0x280a16f4` / `0x280a19b0`: knob 1 `0x12c` (`+6` = 0) or
+    `0x12b`, knob 2 `0x128` / `0x127`, knob 3 `0x13f`, `0x13e` or `0x13b`, knob 4 `0x11d` (`+6` = 0) or `0x11c`,
+    knob 5 `0x112` / `0x111`. What the three slot bytes mean is [inferred: not traced].
 - **Tuner inspector (layer 7).** [verified offline] Build `0x280de194`, knob listener `0x280de9d0` (steps and
   clamps). Page 0: Input (0..15), Output (0..9), Reference (425..455 Hz), Type (0..2), Trails and Offsets (off /
   on); page 1: the six string offsets (-25..+25). Map `0x280dee8c`, names `0x280dedcc`, limits `0x280dee5c` (min) /
@@ -331,8 +377,8 @@ equal to the inspector's), `+0x5e` page count, `+0x60` shown. On show (`0x280bb4
   holding repeats), FS12 EXIT (back to overlay 0); holding FS12 ("HOLD TO SAVE+EXIT") saves the preset and exits.
 - **Knobs and pedal.** The overlay adds no knob listener of its own; it copies its page into the block inspector's
   page byte (`+0x62`), so the panel knobs, handled by the block inspector, work on the same six parameters: the
-  block picker always brings up home + layer 1 before it opens overlay 2. The EXP pedal sweeps the selected parameter (or setting, for I/O
-  blocks).
+  block picker always brings up home + layer 1 before it opens overlay 2. The EXP pedal sweeps the selected
+  parameter (or setting, for I/O blocks).
 
 ## Hook points
 
@@ -357,28 +403,30 @@ equal to the inspector's), `+0x5e` page count, `+0x60` shown. On show (`0x280bb4
   pair, so a feature must expect HX Edit to restore the title when a session ends.
 - **A new Menu entry.** [verified offline] Knob 4: in `0x280c7994`'s icon loop (which skips index 3) add
   `0x280ccea4(3, picture)` and `0x280cdf3c(3, 1)`, and add a case for key `0xf` (knob 4 press) in `0x280c7928`.
-- **A new editing screen.** [inferred] A new layer (the pool has 9 free) with the shared paint, driven through the
-  panel setters, is simpler than a new block-inspector mode. The nav calls take only layers 1..12, so show and
-  hide it with the layer state call (`0x2808a8b4`), and add your listeners on show and remove them on hide.
+- **A new editing screen.** A new layer (the pool has 9 free) with the shared paint, driven through the panel
+  setters, is simpler than a new block-inspector mode. The nav calls take only layers 1..12, so show and hide it
+  with the layer state call (`0x2808a8b4`), and add your listeners on show and remove them on hide.
+  - The render task paints only the first shown layer in registration order, and the nav switch hides the current
+    layer node (`0x2818523c`) before showing another [verified offline]. A layer registered after the stock ones is
+    therefore not drawn while a stock layer is still shown: hide the node in `0x2818523c` first, then show yours.
+  - Storing your node in `0x2818523c` (index byte `0x28185240` left at a value the fan-out ignores) should let the
+    next stock navigation hide it through its handler [inferred: untested, open question 6].
 
 ## Open questions
 
 1. **What the unit shows** (unit, look only). On an IR block's inspector: the value above the name, the IR name in
    title 2 and the slot knob's value text; on the Menu, an empty knob 4. On an Input block with source Multi:
-   Guitar In-Z on knob 4, Guitar Pad on knob 5 and four pages.
-2. **Controller Assign's page count** (open): the page bar's count adds a second term not decoded; a full read of
-   the count in `0x280a5ee4` settles it.
-3. **How Bypass Assign's learn takes the next control** (open): a read of the learn path started by knob 6 in the
-   key listener `0x2809ed38`.
-4. **Whether the alternate form's companion is the note-sync switch** (open): match the companion lookup
-   `0x28124218` against a delay model's parameters in the model database, or press and release a delay's Time knob
-   on the unit.
-5. **Whether the meter range is in dB** (open): the unit of the gain outputs in the model database, or HX Edit's
-   meter scale.
-6. **Not read in full** (open): the Command Center Action panel `0x280a05c0`, and the other duties of the layer 9
-   handler `0x280d8894`, overlay 0's data `0x281854a0` and app init `0x280933bc` (known here from their
-   registrations). Static reads.
-7. **A new editing screen** (the [inferred] hook point) is untested design advice: a build on a unit settles it.
+   Guitar In-Z on knob 4, Guitar Pad on knob 5 and four pages. On a delay, pressing and releasing the Time knob
+   switches between a time value and a note value.
+2. **Controller Assign's dual-block test** (open): that `0x280a5ee4` reads the block descriptor's byte 0 as "has a
+   second model". A read of who writes that byte (or a dual block's descriptor in an emulated build) settles it.
+3. **What the Command Center Action panel's slot bytes `+6` / `+7` / `+8` mean** (open): a read of the command
+   model's writers of those bytes and of the tests `0x280a16f4` / `0x280a19b0`.
+4. **The unit of the gain-reduction meter** (host): neither the firmware nor its pictures name it; Line 6's
+   documentation or HX Edit's meter shows whether the -18 .. 0 style scales are dB.
+5. **Not read in full** (open): overlay 0's data `0x281854a0` and app init `0x280933bc` (known here from their
+   registrations). Static reads; no other question depends on them.
+6. **A new editing screen** (build): the hook point above is untested design advice; a build on a unit settles it.
 
 ## Addresses
 
@@ -395,26 +443,29 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280925e8` | app_stepBlockModel | H | (dir) page-key chord on home: next (0x28149acc) / previous (0x2814a1a0) model for the selected block; before the first clears it (0x281392f4) |
 | `0x28092d4c` | app_showConfirmPopup | H | nav bit 0x2000: show layer 9 over the current layer (previous kept) |
 | `0x28092d9c` | app_closeConfirmPopup | H | nav bit 0x4000: close layer 9, restore the previous layer |
-| `0x280933bc` | app_init2 | H | bl 0x28104274 (b.w presetMgmt_init 0x28106000) at 0x280934cc |
+| `0x280933bc` | app_init | H | app init: registers the 8 views, 12 layers and 3 overlays and their listeners; calls presetMgmt_init through 0x28104274 at 0x280934cc |
 | `0x2809e49c` | bypassAssignInspView | H | shows kind-2 fields Position (+0x31 %), Wait (+0x32 ms), Behavior (+0x36; names 0x2809f70c Toggle/Heel Down/Toe Down) |
 | `0x2809ecc4` | bypassAssign_onChange | H | data +0x3c change callback: rebuild on 5/0xa, 5/0x11, 3/0x13 for the selected block; back to layer 1 on 5/0xe or message 1/6 |
 | `0x2809ed38` | bypassAssign_onKey | H | knob 6 arms controller learn for bypass (0x280a80cc) and the footswitch pending assign (0x280be60c) together; again cancels both |
 | `0x2809f070` | bypassAssign_onKnob | H | knob 1 source, knob 2 type/position, knob 3 wait, knob 4 MIDI CC, knob 5 behaviour |
 | `0x2809f570` | bypassAssign_layerHandler | H | layer 12 handler (b 0x2809f574): show sets mode 0, inspector mode 0, resets the panel layout, builds; hide stops learn |
 | `0x2809f630` | bypassAssign_init | H | zeroes 0x48 B, +0x3c = 0x2809ecc4, +0x42 = 1 |
-| `0x2809f70c` | tbl_bypassBehaviour | H | u32\[3\] Toggle, Heel Down, Toe Down |
+| `0x2809f70c` | bypassAssign_behaviourNames | H | u32\[3\] string pointers indexed by kind-2 entry +0x36: 0 Toggle, 1 Heel Down, 2 Toe Down |
 | `0x2809f718` | tbl_bypassSourceNames | H | u32\[19\] None, FS1..FS12, EXP Toe, EXP Pedal 1-3, Variax Vol, Variax Tone |
-| `0x280a02f4` | ccInsp_buildCommand | H | knob 1 "Command", further knobs = command fields from the CC model; 6 per page (instant slots) or 5 (footswitch slots, knob 6 custom-label icon 0x146/0x147); "Initial ... |
-| `0x280a05c0` | ccInsp_buildAction | M | Command Center Action panel (icons from 300 = 0x12c) |
+| `0x280a02f4` | ccInsp_buildCommand | H | knob 1 "Command", further knobs = command fields from the CC model; 6 per page (instant slots) or 5 (footswitch slots, knob 6 custom-label icon 0x146/0x147); "Initial Val" / "Toggle Val" |
+| `0x280a05c0` | ccInsp_buildAction | H | Command Center Action panel: no page bar, title icon by command type, icons on knobs 1..5 from slot bytes +6 / +7 / +8, knob 6 hidden |
 | `0x280a0abc` | ccInsp_layerHandler | H | layer 6: encoder 0x2809fea4, keys 0x280a07b4, builders 0x280a09f8 / 0x280a070c |
 | `0x280a5ee4` | ctrlAssign_build | H | layer 11 (data 0x281806d0): mode 0 -> 0x2807c860 / 0x2807ccc4 (page 0) or 0x2807d45c (page 1); mode 1 icons 0x11e/0x11f, 0x113/0x114; mode 2 "Clear all controllers?" |
-| `0x280a6520` | ctrlAssign_onKey | H | ACTION toggles mode 1 (stops learn); 6/7 switch page 0/1 (page 1 only for sources 4..18); mode 1 knob 1 clear block, knob 2 -> mode 2; knob 6 learn start/stop or clear ... |
+| `0x280a6520` | ctrlAssign_onKey | H | ACTION toggles mode 1 (stops learn); 6/7 switch page 0/1 (page 1 only for sources 4..18); mode 1 knob 1 clear block, knob 2 -> mode 2; knob 6 learn start/stop or clear all (mode 2) |
 | `0x280a6d6c` | ctrlAssign_layerHandler | H | layer 11 handler: listeners 0x280a6c84 (encoder) / 0x280a6520 (keys), learn callback 0x280a64f0, builds via 0x280a5ca0 / 0x280a5ee4 |
 | `0x280a7930` | ctrl_sourceName | H | (src) -> name from 0x280aaff0: None, EXP Pedal 1-3, Variax Vol/Tone, Footswitch 1-12, MIDI CC, Snapshots |
 | `0x280a806c` | ctrl_learnActive | H | Returns learn-armed byte +0x2558; 0x280a80e8 clears it |
-| `0x280a80fc` | ctrl_findParam | H | (model, block, half, -, param, flag, &idx) -> entry ptr of a kind-0 assignment or 0; 0x280a8184 same for setting id, 0x280a81e8 / 0x280a8254 for bypass (non-MIDI / MIDI) |
+| `0x280a80cc` | ctrlModel_startLearn | H | (model, cb, ctx, block): +0x2550 cb, +0x2554 ctx, +0x2558 = 1 active, +0x2559 = 2 (bypass assign), +0x2560 block |
+| `0x280a80fc` | ctrl_findParamEntry | H | (ctrlModel, position, modelB, -, paramWord, paramByte, *index): first used kind-0 entry matching; returns entry (model+0x14C+0x48*i) or 0 |
 | `0x280a83dc` | ctrl_assignSetting | H | (model, src, cc#, target, settingId u16) assign/replace a global-setting entry (kind 1); src 0 = unassign |
-| `0x280a8d68` | ctrl_assignParam | H | (model, src, cc#, block, sel, param, flag u8, half) assign/replace a block-parameter entry (kind 0); min/max seeded from the param limits (0x2814a834); errors with "Too ... |
+| `0x280a8730` | ctrl_assignBypass | H | (model, src, cc#, block, threshold %, u16) assign a block-bypass entry (kind 2); src 0 = remove; seeds state from current pedal position |
+| `0x280a8d68` | ctrl_assignParam | H | (model, src, cc#, block, sel, param, flag u8, half) assign/replace a block-parameter entry (kind 0); min/max seeded from the param limits (0x2814a834); errors with "Too many controller assignments!"; notifies editor + snapshots |
+| `0x280a9110` | ctrlModel_learnFrom | H | (model, source, value): if learning takes the source (footswitch 6..17 refused when the footswitch model owns it) by mode +0x2559: 0 controller assign, 1 snapshot, 2 bypass assign; then calls the callback |
 | `0x280aaff0` | ctrl_sourceNames | H | Controller source ids: 0 None, 1-3 EXP Pedal 1-3, 4 Variax Vol, 5 Variax Tone, 6-17 Footswitch 1-12, 18 MIDI CC, 19 Snapshots (u32 string ptrs) |
 | `0x280ab060` | editInsp_knobTurned | H | (view, knob, delta, accel) -> 0x2814b134 for block params |
 | `0x280ab4ac` | editInsp_showSetting | H | (view, k, settingId, withName) shows a global setting on knob k: value text on the value label (trimmed to 130 px), long label on the name label; greys per I/O rules |
@@ -427,16 +478,16 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280ad17c` | editInsp_showParam | H | (view, k, paramIndex, desc, withName): value text (brackets when a controller owns it), bar, markers, colours, name; rebuilds the title for IR slot params |
 | `0x280ad36c` | hook_knobValueBracketed | H | BL 0x280cde30 with r0 = knob, r1 = bracketed value text (sp+0x60), r5 = desc, \[sp+0xa4\] = param index |
 | `0x280ad4c8` | hook_knobValuePlain | H | BL 0x280cde30 with r0 = knob, r1 = value text (r7 = sp+0x4c, 17 B), r5 = desc, \[sp+0xa4\] = param index |
-| `0x280ad634` | editInsp_buildOutput | H | Output block panel: 5 pages for Multi (1) or Digital (9) outputs, else 1; page 0 params 0-1; pages 1-4 L6 Link Powercab / DT settings, index Remote*18 + Select*6 + k ... |
-| `0x280ad910` | editInsp_buildInput | H | Input block panel: pages by input source (None 1/no knobs, Multi 4, Guitar 1, Variax 4, others 1); page 0 knobs 1-3 params 0-2, knob 4 setting 30 Guitar In-Z and knob 5 ... |
+| `0x280ad634` | editInsp_buildOutput | H | Output block panel: 5 pages for Multi (1) or Digital (9) outputs, else 1; page 0 params 0-1; pages 1-4 L6 Link Powercab / DT settings, index Remote*18 + Select*6 + k; title meter mode 2 |
+| `0x280ad910` | editInsp_buildInput | H | Input block panel: pages by input source (None 1/no knobs, Multi 4, Guitar 1, Variax 4, others 1); page 0 knobs 1-3 params 0-2, knob 4 setting 30 Guitar In-Z and knob 5 setting 134 Guitar Pad (Multi, Guitar); pages 1-3 Variax tables by setting 33; ... |
 | `0x280adca8` | editInsp_build | H | (view, full) switch on mode 0..5; mode 0: pages, title, 6 knobs, title meter by HelixCoreMetering_2814e0f8; ends with a layer redraw |
 | `0x280ae688` | editInsp_onTick | H | +0x9c countdown -> rebuild; +0xa0 countdown -> leave mode 3 |
-| `0x280ae6d8` | editInsp_onKnob | H | mode 0: turn (press+turn after 3 counts = snapshot-assign step); mode 1 knob 5 snapshot bypass; mode 3 knobs 3/4; mode 5 knob 3 reorder favourite; code 7 joystick model ... |
+| `0x280ae6d8` | editInsp_onKnob | H | edit inspector knob handler: turns, snapshot-assign step, Snapshot Bypass knob, favourite reorder, joystick model change |
 | `0x280aed2c` | editInsp_onSettingChange | H | Variax setting change on input page 1 -> 0x280ab4ac |
 | `0x280aeda0` | editInsp_onCoreChange | H | core/preset notifications: preset load, block/model changes (page 0, knobs hidden 20 ticks), kind 6 param change -> 0x280ad17c for that knob, kind 9 setting -> 0x280ab4ac |
 | `0x280afcd0` | editInsp_pagePrev | H | previous page (mirror of 0x280afde4); CC 81 <= 63 |
 | `0x280afde4` | editInsp_pageNext | H | next parameter page of the selected block (other model of a dual block at the end; model step with +0x93 on view 0); called by CC 81 >= 64 |
-| `0x280afffc` | editInsp_onKey | H | class 1: hold 12..17 Controller Assign; release 12..17 reset/toggle, with BYPASS held remove the controller; ACTION modes; mode 1..5 knob-press actions; 6/7 pages; Home ... |
+| `0x280afffc` | editInsp_onKey | H | class 1: hold 12..17 Controller Assign; release 12..17 reset/toggle, with BYPASS held remove the controller; ACTION modes; mode 1..5 knob-press actions; 6/7 pages; Home with ACTION held -> confirm 5/6 |
 | `0x280b1740` | editInsp_layerHandler | H | layer 1 handler (b 0x280b1744): show registers encoder/key/tick listeners, refreshes the browser availability, builds the panel; hide removes them |
 | `0x280b1858` | editInsp_init | H | zeroes the 0xac-byte data, +0x58 = 0x280aeda0, +0x5c = 0x280aed2c |
 | `0x280b1878` | tbl_outputL6Page3 | H | u16\[3\]\[3\]\[6\]: DT Remote 0x144, DT Select, Channel, Topology, Power Amp, Tube Config |
@@ -447,6 +498,7 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280b1a34` | tbl_inputVariaxLevelsGlobal | H | u16\[6\] Global String Level 6..1 (0x6e..0x69); preset version 0x280b1a58 (0x74..0x6f) |
 | `0x280b1a40` | tbl_inputVariaxStringsGlobal | H | u16\[6\] Global String 6..1 (0x2c..0x27); preset version 0x280b1a64 (0x37..0x32) |
 | `0x280b4078` | expToe_getState | H | Returns byte +0x41 of perform view 0x281854a0 = EXP toe state (1 EXP 1, 2 EXP 2, 0 external EXP 2 present); +0x42 previous |
+| `0x280b7a04` | fsPerf_doSwitch | H | (view, fs): commits a pending assignment if armed, then dispatches on the switch function type (table 0x28185324): type-1 index jump at 0x280b7a70 'subs r3,#1; cmp #0x13; bhi return; ldr pc,\[table 0x280b7a7c + 4*(type-1)\]'; type 2 (stomp) -> 0x280b6320 |
 | `0x280b7fd8` | fsPerf_onKey | H | footswitch view keys: 0x20+k contact, 0x14+k touch of FS k+1 (press flag +0x77+k), hold 0x14..0x18 / 0x1a..0x1e touch-select, 0x19/0x1f excluded |
 | `0x280b90d0` | perfView_overlayHandler | H | overlay 0 (data 0x281854a0, 0x118 B): footswitch performance view; key listener "perfV-sw" |
 | `0x280b92a8` | fsPedalEdit_onPedal | H | class 6: the EXP pedal sets the selected parameter (or setting for I/O blocks) |
@@ -456,19 +508,22 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280bb4cc` | fsPedalEditView_handler | H | overlay 2 (node 0x28185498): registers its own class 1/6/3 listeners; while current, app_onPedal skips ctrl_apply |
 | `0x280bbb1c` | fsBlockPick_onChange | H | data +0x1c: preset-manager message 1/6 -> overlay 3 (back to the previous overlay) |
 | `0x280bbba4` | fsBlockPick_onKey | H | FS6 press = next page; item press = select block + overlay 2 (+ layer 1); FS12 release = overlay 0; FS12 hold = save preset + overlay 0 |
-| `0x280bbd8c` | fsBlockPick_build | H | item list (+0x38, count +0x34): blocks of path 1/2 (active path only under spillover), inputs, split/Input B, outputs, merge/Output B; 10 per page on FS7-11 then FS1-5 ... |
+| `0x280bbd8c` | fsBlockPick_build | H | item list (+0x38, count +0x34): blocks of path 1/2 (active path only under spillover), inputs, split/Input B, outputs, merge/Output B; 10 per page on FS7-11 then FS1-5 (order 0x280bc3c8) |
 | `0x280bc2f8` | fsBlockPick_overlayHandler | H | overlay 1 show: rings off, 40 ms, view 0 + layer 1, key listener 0x280bbba4, strips 0x280bc1e4, list 0x280bbd8c; hide removes listener, rings off |
 | `0x280bc3a8` | fsBlockPick_init | H | zeroes 0xec B; +0x1c = 0x280bbb1d, +0x2c = 0x280bc199 |
+| `0x280be60c` | fsStompModel_startLearn | H | (model, cb, ctx, block): +0xc cb, +0x10 ctx, +0x14 = 1, +0x18 block; 0x280be604 stops |
+| `0x280bfc8c` | fsStomp_commitPendingAssign | H | (model, fs): on the next switch press, assigns the pending block (0x280bf734) and calls cb(ctx); returns -0x1e looper switch, -0x22 looper to populated switch, -0x1f full (messages shown by 0x280b7a04) |
 | `0x280c2a14` | globalEQInsp_handler | H | layer 8 show/hide: registers encoder (0x280c235c) and button (0x280c27b8) listeners, sets up panel, reads on/off |
 | `0x280c2aa0` | globalEQInsp_init | H | clears the 0x50 B inspector struct and sets its change callback 0x280c2608 |
 | `0x280c2b04` | globalEQView_paint | H | repaints only the on-icon |
-| `0x280c2c0c` | globalEQView_init | H | view 2: static image 0x1b0, "Global EQ" title, on-icon 0x1af at (0x307,0xf) |
+| `0x280c2c0c` | globalEQView_init | H | view 7 (Global EQ): static image 0x1b0, title, on-icon 0x1af |
 | `0x280c3d24` | globalSettings_pageLayerHandler | H | layer 4 (data 0x281887fc) |
 | `0x280c40b0` | globalSettings_menuPaint | H | view 3 paint |
 | `0x280c4130` | globalSettings_menuHandler | H | view 3 handler (data 0x2818884c) |
 | `0x280c7928` | menu_onKey | H | knob press 1 Bypass Assign, 2 Controller Assign, 3 Command Center, 5 Global EQ, 6 Global Settings |
 | `0x280c7994` | menu_layerHandler | H | layer 2 (Menu): title "Menu", icon 0x1bb, knob icons 0x121 0x123 0x122 - 0x125 0x126, knob 4 hidden |
 | `0x280c7a78` | menu_init | H | zeroes 0x24 B at 0x28188e54 |
+| `0x280c8720` | midiIn_onCC | H | CC on the receive channel (setting 9, or 16 = omni): CC 4..31, 33..48, 82..127 -> controller value or learn; others -> global CC functions, or "This MIDI CC# is reserved..." while learning |
 | `0x280cc6bc` | panel_endMessageNow | H | clears the message ticks, shows titles 1/2 and icon A (B/C if their flags 0x281b9564/5), hides title 3 and the message icon, re-shows the layer, asks for a layer redraw |
 | `0x280cc74c` | panel_onTick | H | class-3 listener: if ticks 0x281b97dc != 0, decrement; at 0 tail-call 0x280cc6bc |
 | `0x280cc764` | panel_paint | H | paints the panel: knob icons, title icons, page bar, titles, names, values, bars, title meter; only dirty+visible widgets |
@@ -485,7 +540,7 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280cce6c` | panel_titleIconC_afterTitle2 | H | moves icon C 11 px after title 2 |
 | `0x280ccea4` | panel_knobIcon_setImage | H | (k, picture) icon 0x281b8e28+0x24k at (65+134k, 395) anchor 1 |
 | `0x280cceb8` | panel_isMessageUp | H | true while 0x281b8913 or the message ticks 0x281b97dc are set |
-| `0x280cced8` | panel_showTitleMessage | H | (text) title takeover; caller: thunk 0x28091edc from editor begin-session 0xFF ("Transferring data -- please wait..."); end-session 0xFE restores via 0x28091ee0 -> ... |
+| `0x280cced8` | panel_showTitleMessage | H | (text) title takeover; caller: thunk 0x28091edc from editor begin-session 0xFF ("Transferring data -- please wait..."); end-session 0xFE restores via 0x28091ee0 -> 0x280cd09c |
 | `0x280cd09c` | panel_restoreTitle | H | undoes 0x280cced8: restores the saved title widgets and icons, clears 0x281b8913 |
 | `0x280cd194` | panel_flashMessage | H | (text, ms): hides titles 1/2 and icons, shows text in title 3 with icon 0x281b8a08, message ticks = ms/10 + 1 |
 | `0x280cd240` | panel_endMessage | H | if a message is up, restores the title (also via 0x280cc6bc) and re-shows the layer |
@@ -526,10 +581,10 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280cdf6c` | pageBar_setCount | H | (n) stores n at 0x281b97bc; mark width 800/n (800 when n < 2) |
 | `0x280cdfc4` | pageBar_setIndex | H | (i) mark x = i * width; full width when count < 2 or i >= count |
 | `0x280ce02c` | panel_resetStyle | H | re-applies colours/fonts of the page bar, titles, names, bars and values, hides knob icons |
-| `0x280ce260` | panel_init | H | app init: builds all panel widgets (positions in findings.txt part 2), registers the tick listener 0x281b97c0 |
-| `0x280ce8c8` | insp_colourKnobPaint | H | shows the footswitch (kind 1) or snapshot (kind 2) colour on knob 4: position idx/11, text 0x280bdee4 (colour name) |
+| `0x280ce260` | panel_init | H | app init: builds all panel widgets (positions in screens.md), registers the tick listener 0x281b97c0 |
+| `0x280ce8c8` | insp_colourKnobPaint | H | shows the footswitch (kind 1) or snapshot (kind 2) colour on knob 5: bar = index / 11, text = colour name (0x280bdee4) |
 | `0x280ce94c` | saveInsp_buildCommon | H | common icons: knob 1 cancel 0x15a, 2 0x130, 3 0x134, 6 save 0x154 / OK 0x13a; knob 4 icon 0x148/0x149 for kinds 1/2 |
-| `0x280cec00` | saveInsp_build | H | layer 3 builder by save-view kind +0x3d: 0 save (Setlist / Destination knobs 4/5), 1/2 custom label / snapshot name (Switch LED knob 5), 5/6 remove-custom confirms ... |
+| `0x280cec00` | saveInsp_build | H | layer 3 builder by save-view kind +0x3d: 0 save (Setlist / Destination knobs 4/5), 1/2 custom label / snapshot name (Switch LED knob 5), 5/6 remove-custom confirms (renamed from saveRename_paint) |
 | `0x280cf364` | saveInsp_layerHandler | H | layer 3: encoder 0x280ceea4, keys 0x280cf024, builder 0x280cec00 (custom label / snapshot name removal prompts) |
 | `0x280d02ac` | setlistInsp_onKnob | H | knob 3 moves the preset within the setlist (0x2810484c, setting 28); knob 5 steps the snapshot |
 | `0x280d05e4` | setlistInsp_build | H | layer 5 by setlist-view mode +0x6c: 0 rename; 1 rename / move preset / rename preset / Select Snapshot / snapshot name; 2 copy-paste snapshot; 4 confirm copy |
@@ -537,10 +592,11 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x280d09e8` | setlistInsp_layerHandler | H | layer 5: listeners "slinsV-enc" 0x280d02ac and "slinsV-sw" 0x280d0824, title icon 0x1aa, builder 0x280d05e4 |
 | `0x280d0adc` | setlistInsp_init | H | layer 5 init (0x164 B): readout labels "CC32", "PC", "CC69" at x 200, y 400/425/450, grey 808080 |
 | `0x280d854c` | confirm_onTick | H | +0x10 countdown (400); at <= 0 closes the popup (0x28092d9c) and ends any message |
-| `0x280d8594` | confirm_onKey | H | layer 9: knob 6 performs kind +0x1c: 0 copy snapshot + select, 1 swap + select, 2 swap footswitches, 3 toggle setting 117, 4 clear favourites, 5 setting 128 = 1, 6 ... |
+| `0x280d8594` | confirm_onKey | H | layer 9: knob 6 performs kind +0x1c: 0 copy snapshot + select, 1 swap + select, 2 swap footswitches, 3 toggle setting 117, 4 clear favourites, 5 setting 128 = 1, 6 setting 128 = 0 + reload preset; knob 1 cancel |
 | `0x280d870c` | confirm_setKind | H | (data, kind) +0x1c |
-| `0x280d8894` | sfConfirm_handler | M | layer 9 handler (data 0x28180674): confirm panel for "Copy Snapshot" / "Swap all assignments on footswitches"; performs 0x280d9570 / 0x280d9680 / 0x280bcb90 |
+| `0x280d8894` | confirm_handler | H | layer 9 handler: show registers keys 0x280d8594 and tick 0x280d854c (400), builds the question from the kind and snapshot numbers; hide removes both listeners |
 | `0x280d9570` | snapshot_copy | H | (model, dst, src, full) dst,src<8 -> copyRecord, notify 0x44115 {src,dst}; used by 'Copy Snapshot' (0x280d8594 case 0, full=1) and select |
+| `0x280ddf4c` | tempoInsp_handler | H | layer 10 handler entry: runs the body 0x280ddf50 when r0 is 0; show / hide registers buttons 0x280ddcdc, knobs 0x280ddedc, tick 0x280ddac4; knobs 3..6 = settings 13, 76, 14, 15/16 |
 | `0x280de194` | tunerInsp_build | H | page map 0x280dee8c: page 0 Input, Output, Reference, Type, Trails, Offsets; page 1 Offset String 6..1; names 0x280dedcc |
 | `0x280de9d0` | tunerInsp_onKnob | H | steps the item, clamped to min 0x280dee5c / max 0x280dee2c tables (Reference 425..455, offsets -25..25) |
 | `0x280dea60` | tunerInsp_layerHandler | H | layer 7: encoder 0x280de9d0, keys 0x280de930, title "Tuner" grey 808080, icon 0x203, 2 pages; pushes tuner settings to the core on show |
@@ -549,19 +605,23 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x281043ec` | select_block | H | (pos, row): stores the selection and posts preset-manager message {3, 0x13, new pos, old pos, row, old row} |
 | `0x28104618` | preset_saveToSlot | H | 0x281071ac then event 0x0301 |
 | `0x2810484c` | preset_swapUi | H | setlist view: 0x281057bc swaps entries, rewrites the setlist file and moves the current pair to the target; event 0x0901 |
-| `0x28139a24` | helixCore_getPathInput | H | (h, pos input A/B, out): dsp_model_lock, 0x2813d238 -> appDspFlow_28118da0(flow\[dsp\], row & 1, out) (the path input source); -0x12d if pos is not an input; 29 callers ... |
+| `0x28124218` | core_findSyncCompanion | H | (core, param, &tempoSync, &syncSelect): meta "sync" 1 -> TempoSync1 / SyncSelect1; 2 -> TempoSync2 / SyncSelect2 |
+| `0x28139a24` | helixCore_getPathInput | H | (h, pos input A/B, out): dsp_model_lock, 0x2813d238 -> appDspFlow_28118da0(flow\[dsp\], row & 1, out) (the path input source); -0x12d if pos is not an input; 29 callers (inspector, model list, controller assign, fs pedal edit) |
 | `0x28139bb0` | helixCore_getPathOutput | H | (h, pos output A/B, out): 0x2813d2d4 -> appDspFlow_281195b8; -0x12d if not an output |
-| `0x2814a238` | coreExt_toggleTempoSync | H | (core, element, paramRef, outRef, outVal): finds the model's TempoSync param (meta sync), reads it and writes the inverted value with appDsp_setParamLocked; returns that ... |
-| `0x2814a3dc` | core_toggleTempoSync | H | (handle, position, paramRef): core lock, 0x2814a238, core_notifyParamChanged; caller fsPedalEditView_280bb1e4 |
-| `0x2814a834` | core_getParamInfo | H | (handle, position, paramRef, outPacked, fmtBuf, fmtLen): input B -> split info, output B -> join info, else 0x2814a770(...,1,1). 10 callers (editInsp, fsPedalEdit ... |
-| `0x2814aca8` | core_resetParamToDefault | H | (handle, position, paramRef): core lock, 0x2814aa58, core_notifyParamChanged; no static callers (pointer or unused) |
+| `0x28148088` | core_redirectToSyncSelect | H | (handle, position, paramRef, out changed): only for model params (paramRef+8 == 0); position -> element (0x2813e18c), core lock, 0x2814714c. 18 callers (editInsp_knobTurned, ctrl_apply, snapshot recall, MIDI CC) |
+| `0x2814a238` | coreExt_toggleTempoSync | H | (core, element, paramRef, outRef, outVal): finds the parameter's TempoSync companion (0x28124218), writes its logical NOT with appDsp_setParamLocked |
+| `0x2814a3dc` | core_toggleTempoSync | H | (handle, position, paramRef): core lock, 0x2814a238, notifies; called at 0x280b0d92 (block inspector knob press) and 0x280bb2e2 (parameter edit overlay) |
+| `0x2814a834` | core_getParamInfo | H | (handle, position, paramRef, outPacked, fmtBuf, fmtLen): input B -> split info, output B -> join info, else 0x2814a770(...,1,1). 10 callers (editInsp, fsPedalEdit, fsStomp, ctrl assign, MIDI) |
+| `0x2814aca8` | core_resetParamToDefault | H | (handle, position, paramRef): core lock, 0x2814aa58, notifies; called at 0x280b143e (block inspector knob press and release) |
 | `0x2814e04c` | coreMeter_getRange | H | (preset, pos, &min, &max) from +0x4a8c/+0x4a90; the inspector maps -min 18/30/42/90 to range 1..4 |
 | `0x2814e0f8` | core_modelHasGainMeter | H | (preset id) true when the model's info has a gain-reduction meter (type 5, count > 0) |
 | `0x2814e2f0` | coreMeter_setupForBlock | H | fills core meter record +0x4a7c: finds DSP output "GainEvent" (0xe6) or Low/Mid/High (0x3e1/0x3df/0x3e0); copies min/max to +0x4a8c/+0x4a90; +0x4a8a = three bars |
 | `0x281802c0` | g_bypassAssignInsp | H | layer 12 data 0x48 B: +0x40 mode, +0x41 page, +0x45 ACTION armed |
-| `0x28185254` | g_editInsp | H | block inspector data 0xac B (layout in findings.txt part 3) |
+| `0x2818523c` | g_currentLayerNode | H |  |
+| `0x28185241` | g_navViewIndex | H | current navigation view index (0 = home), byte +1 of 0x28185240; tested by the BYPASS-hold Global EQ toggle |
+| `0x28185254` | g_editInsp | H | block inspector data, 0xac bytes (layout in screens.md) |
 | `0x28185434` | g_fsPedalEdit | H | overlay 2 data: +0x58 last pedal value, +0x5c selected FS, +0x5d page, +0x5e page count, +0x60 shown |
-| `0x281854a0` | g_fsPerformView | H | adds: +0x3c shown, +0x44 current preset, +0x4c first preset of the shown bank, +0x65 TAP BPM countdown, +0x69 skip next release, +0x77 touched\[12\], +0x83 press ... |
+| `0x281854a0` | g_fsPerformView | H | footswitch overlay data (0x118 B): +0x3c shown, +0x40 footswitch mode, +0x41 toe state, +0x44 current preset, +0x4c first preset of the bank, +0x65 TAP BPM countdown, +0x6b pressed\[12\], +0x77 touched\[12\], +0xb0 stomp count, +0xb4..+0xbe setting bytes |
 | `0x28188e54` | g_menuLayer | H | layer 2 data: +4 shown, +8 key listener |
 | `0x28188e78` | g_menuLayerNode | H | layer 2 node variable (nav switch 0x2808f724 case 2) |
 | `0x2818a328` | g_prevOverlayNode | H | applyNav stores the outgoing overlay node here when overlay 0 or 1 replaces another; nav overlay 3 = show it again |

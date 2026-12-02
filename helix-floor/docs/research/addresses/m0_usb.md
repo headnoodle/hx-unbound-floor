@@ -72,13 +72,13 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([m0_us
 | `0x20002d94` | uac_i2sTxWord | H | next host-playback word for I2S TX; forces slot-0 marker in bit 0; zero word on underrun |
 | `0x20002e14` | uac_i2sRxWord | H | slot pointer in the current IN packet for the next I2S RX word; counts words |
 | `0x20002e84` | uac_requestRestart | H | I2S error callback: posts the audio restart task once |
-| `0x20002ea0` | ipc_rxTask | H | M0 IPC reader: 8-byte header, chan <= 6, calls the channel handler; stops for good on an unregistered channel |
+| `0x20002ea0` | ipc_rxTask | H | M0 IPC thread (prio 65): reads the 8-byte header and calls the channel's handler; a message on a channel with no handler stops it for good |
 | `0x20002f04` | ipc_registerChannel | H | (chan < 6, {fn, ctx}) into table 0x2000795c |
 | `0x20002f3c` | ipc_init | H | locks 0x20007b94/0x2000798c, clears table, rx task prio 0x41 |
 | `0x20002fe8` | uac_outEpEvent | H | EP 0x03 OUT completions: record length, callback, re-queue 224 B |
 | `0x20003094` | uac_inEpEvent | H | EP 0x83 IN completions: start I2S after 4 packets, choose 160/192/224 B, request restart outside 1..447 words |
 | `0x200031fc` | uac_classRequest | H | clock 0x10: GET CUR 48000, GET RANGE 48000..48000, CLOCK_VALID 1; event 0xe reset |
-| `0x20003338` | uac_outPacketDone | H | marks playback ready once >3 packets are buffered |
+| `0x20003338` | uac_outPacketHook | H | audio object +0x68 hook, called per OUT completion: zero-length packet stops playback (+0x43 = 0xff, +0x74 bit 1 clear); otherwise once 4 packets are queued (+0x42 vs start +0x43) sets +0x74 bit 1 (playback on) and the read index +0x48 |
 | `0x2000339c` | usbAudio_init | H | struct 0x20006af8: EPs 0x83/0x03, dTDs 0x20007ba0/0x20007ca0, buffers 0x200058c4/0x20005fc4, handlers, restart task |
 | `0x200034a4` | usbAudio_start | H | primes 8 x 224 B dTDs on 0x03 and 0x83, zeroes the IN buffers, enables both endpoints |
 | `0x2000371c` | usbAudio_stop | H | disables both endpoints, clears counters, calls the I2S stop callback |
@@ -119,15 +119,15 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([m0_us
 | `0x20004a94` | mbx_read | H | reads one fill from 0x2000c400, read++, DMB, SEV |
 | `0x20004af8` | mbx_write | H | writes <=512 B fills to 0x2000c000, written++, DMB, SEV |
 | `0x20004b84` | mbx_init | H | clears 0x2000c400 (M0-up handshake), sets mailbox pointers, enables IRQ1 |
-| `0x20004bf8` | udiv | H | unsigned divide helper |
-| `0x20004d14` | irq_save | H | PRIMASK save + disable |
-| `0x20004d20` | irq_restore | H | re-enable if it was enabled |
+| `0x20004bf8` | udiv32 | H | software unsigned divide (M0 has no divider), used by sleep_us |
+| `0x20004d14` | irq_save | H | MRS PRIMASK, CPSID i; returns 1 if interrupts were enabled |
+| `0x20004d20` | irq_restore | H | CPSIE i when the argument is non-zero |
 | `0x20004d40` | mutex_lock | H | recursive, no timeout |
 | `0x20004df4` | mutex_unlock | H | hands over to a waiter |
 | `0x20004e74` | sem_init_raw | H | {count, max} |
 | `0x20004e88` | sem_wait_raw | H | no timeout; -1 from interrupt context |
 | `0x20004ee4` | sem_post_raw | H | wake first waiter or count up |
-| `0x20004f54` | rtos_tick | H | tick count, wakes sleepers, PendSV if needed |
+| `0x20004f54` | rtos_tick | H | M0 RTOS tick (from rit_isr every 10 us): masks interrupts, bumps the 64-bit tick 0x20006800, reads 0xe0001004 into the cycle snapshot/sum 0x20006808/0x20006810, walks every thread on the list 0x2000686c (link +0x2c) and wakes those sleeping (+0xc = -2) whose ... |
 | `0x20005148` | thread_start | H | marks a created thread ready, PendSV |
 | `0x20005214` | usbDeviceDescriptor | H | VID 0x0e41 PID 0x4248 bcdDevice 2.00, IAD class, EP0 64 |
 | `0x20005234` | usbConfigFS | H | full-speed config: vendor bulk only, 64 B |
@@ -137,9 +137,9 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([m0_us
 | `0x200058c4` | uacInBuffers | H | 8 x 224 B capture packets (Floor -> host) |
 | `0x20005fc4` | uacOutBuffers | H | 8 x 224 B playback packets (host -> Floor) |
 | `0x20006800` | m0_tick64 | H | M0 RTOS 64-bit tick (RIT); 0x20006808 CYCCNT snapshot, 0x20006810 sum (no CYCCNT on the M0) |
-| `0x20006af8` | g_uac | H | M0 USB-audio object: +0x30/+0x38 dTD rings, +0x44 IN index, +0x50 u64 I2S words received, +0x58 u64 words sent to USB, +0x70 I2S started, +0x78 restart sem, +0x80 ... |
+| `0x20006af8` | g_uac | H | M0 USB-audio object: +0x30/+0x38 descriptor rings, +0x44 IN index, +0x50 u64 I2S words received, +0x58 u64 words sent to USB, +0x70 I2S started, +0x78 restart sem, +0x80 restart pending, +0x81 streaming |
 | `0x20009510` | g_m0I2s | H | I2S driver state: +0 callback ctx (the UAC object), +8 tx word cb, +0xc rx slot cb, +0x10 error cb, +0x14 locked, +0x18 slot counter |
-| `0x20009530` | m0_timerCallbacks | H | M0 TIMER0..3 callback table; never filled, timer IRQs never enabled on the M0 |
+| `0x20009530` | m0_timerCallbacks | H | M0 TIMER0..3 callback table; no code found that fills it or enables the M0's timer interrupts |
 | `0x2000c000` | mbx_m0ToM4 | H | {u32 written, u32 read, u32 len, u8 data\[512\]} |
 | `0x2000c400` | mbx_m4ToM0 | H | same layout |
 | `0x2810f604` | ipc_sendSys | H | M4 ipc_send(0, type, value): type 0 serial, type 1 ready |

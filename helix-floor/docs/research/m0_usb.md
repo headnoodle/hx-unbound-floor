@@ -2,7 +2,7 @@
 
 The Floor's main processor has a second, small Cortex-M0 core. In firmware 3.80.0 its program is segment 3 of Entry 0
 (`0x20000000..0x200066c4`, AHB SRAM), and it runs the whole USB device: enumeration, the vendor bulk pipe HX Edit
-uses, USB audio, USB MIDI and a HID keyboard. The M4 main program never touches the USB controller; it talks to the
+uses, USB audio, USB MIDI and a HID keyboard. No M4 access to the USB controller was found; the M4 talks to the
 M0 through two mailboxes. This note covers the M0's start-up and RTOS, the USB device and its descriptors, the
 vendor requests, the audio path, the mailboxes and channels, MIDI and the keyboard, the ECOM bus behind the vendor
 requests, and what a feature could use. Code is Thumb, so code addresses are even; add 1 to call one. Related notes:
@@ -28,10 +28,10 @@ flowchart LR
 
 - **Start-up.** [verified offline] The M4 brings the M0 up (`ipc.c`, `0x1000268c`): it holds the M0 in reset (RGU
   `0x40053104` bit 24), clears the M0 -> M4 mailbox, writes `0xffffffff` at `0x2000c404`, releases the reset and
-  waits until the M0 clears that word. No M4 code writes the M0's memory-map register (CREG M0APPMEMMAP
-  `0x40043404`), so the M0 starts from the chip's reset default or whatever the bootloader left there; [inferred]
-  that is `0x20000000`, where its vector table is. The M0's reset (`0x200000c0`) sets its main stack at
-  `0x2000c000`, zeroes its data `0x20006800..0x20009570`, fills the stack area `0x2000be00..0x2000c000` with `0xff`,
+  waits until the M0 clears that word. No M4 write to the M0's memory-map register (CREG M0APPMEMMAP `0x40043404`)
+  was found, so the M0 starts from the chip's reset default or whatever the bootloader left there; [inferred] that
+  is `0x20000000`, where its vector table is. The M0's reset (`0x200000c0`) sets its MSP (interrupt) stack at
+  `0x2000c000`, zeroes its data `0x20006800..0x20009570`, fills that stack `0x2000be00..0x2000c000` with `0xff`,
   makes PendSV the lowest priority and starts its RTOS (`0x20000668`).
 - **RTOS.** [verified offline] The same design as the M4's kernel: 12 thread slots of 0x30 bytes at `0x20006880`,
   a ready list sorted by priority (bigger runs first), recursive mutexes and counting semaphores with no timeout
@@ -57,9 +57,15 @@ flowchart LR
 
 - **Interrupts.** [verified offline] The vector table at `0x20000000` has handlers for PendSV (`0x20000490`),
   IRQ1 M4 doorbell (`0x200049f4`), IRQ8 USB0 (`0x200014f8`), IRQ11 RIT, IRQ12..15 the timers and IRQ28 I2S0
-  (`0x200046d4`). main sets the priorities: I2S0 0 (the most urgent), USB0 `0x40`, RIT `0xc0`. The timer interrupts
-  are never enabled and their callback table (`0x20009530`) is never filled; the M0 only reads TIMER1's count
+  (`0x200046d4`). main sets the priorities: I2S0 0 (the most urgent), USB0 `0x40`, RIT `0xc0`. No code was found
+  that enables the timer interrupts or fills their callback table (`0x20009530`); the M0 reads TIMER1's count
   (`0x200049e0(1)`, register table `0x20005854`) for its MIDI time stamps.
+- **Interrupt masking.** [verified offline] The USB0 handler (`0x200014f8`) and the RTOS tick (`0x20004f54`) run
+  their whole body with PRIMASK set (`0x20004d14` at entry, `0x20004d20` at exit), so the I2S interrupt waits for
+  them despite its higher priority. [inferred, from the cycle model below] That wait is up to about 820 cycles
+  (4 us) behind a USB interrupt. The I2S receive interrupt fires when 4 of its FIFO's 8 words are full, which leaves
+  about 10 us before the FIFO is full: enough at 8 channels. Rule: keep any M0 interrupt work or PRIMASK section a
+  feature adds to a few microseconds.
 
 ### Waiting for the M4 before USB
 
@@ -77,7 +83,8 @@ flowchart LR
 - **Driver.** [verified offline] Its own driver for USB0 (no ROM stack), high speed. `0x20000f30` starts PLL0USB, the
   USB0 clock and PHY, resets the controller and sets device mode; queue heads at `0x20007000` (6 endpoints x 2),
   transfer descriptors from `0x20007300`. The ISR handles setup, completion, NAK, port change, reset, suspend and
-  VBUS loss. The endpoint helpers serve endpoints 1..5.
+  VBUS loss; no start-of-frame interrupt is enabled, so only the two iso completions per microframe carry audio
+  work. The endpoint helpers serve endpoints 1..5.
 - **State to the M4.** [verified offline] Channel 0, type 0, the value in the length field: 1 full speed, 2 high
   speed, `0xff` suspended, 0 VBUS / session gone. On 0 the state thread stops audio and re-opens bulk IN `0x81`,
   which wakes a writer waiting on it.
@@ -129,7 +136,8 @@ flowchart LR
   (P6_0), receive word select (P3_1), receive data (P6_2) and transmit data (P3_2). There is no DMA on this side: the
   M0 moves every sample.
 - **Who makes the audio clocks.** [verified offline] Neither core sets up PLL0AUDIO, the audio base clock or a clock
-  output (the only clock-generator accesses are the M4's PLL1 read `0x100024b4` and the LCD clock `0x1000337c`).
+  output (the only clock-generator accesses found are the M4's PLL1 read `0x100024b4` and the LCD clock
+  `0x1000337c`).
   So the bit clock (12.288 MHz: 8 x 32 bits x 48 kHz) and the frame clock come from the far end of the link.
 - **Frame.** [verified offline] 8 slots of 32 bits per 48 kHz frame, each way. Slot 0 carries a marker in bit 0 (set
   on slot 0, clear on the others). The I2S ISR (`0x200046d4`, driver state `0x20009510`) locks on the first
@@ -170,9 +178,11 @@ flowchart LR
   the type and length, and the handler reads its payload from the mailbox itself. Keep a payload to 512 bytes, so it
   fits one fill.
 - **Calls.** [verified offline] Send `(chan, type, len, data)`: M4 `0x2810fac4` (it holds its lock until the
-  mailbox has taken the message), M0 `0x20002f98`. Register `(chan, {fn, ctx})`: M4 `0x2810fa28`, M0 `0x20002f04`.
-  The M4's handlers run in its IPC receive task (task 4, priority 65, `0x2810f9c4`) with the dispatch lock held, the
-  M0's in its IPC thread (`0x20002ea0`, priority 65).
+  mailbox has taken the message), M0 `0x20002f98`. Register `(chan, {fn, ctx})` for channels 0..5: M4 `0x2810fa28`,
+  M0 `0x20002f04`. The M4's handlers run in its IPC receive task (task 4, priority 65, `0x2810f9c4`) with the
+  dispatch lock held, the M0's in its IPC thread (`0x20002ea0`, priority 65). On both cores, a message whose channel
+  has no registered handler makes the receive task stop for good: that core takes no further IPC message until the
+  next restart.
 - **Channels** [verified offline]:
 
   | Chan | Use | M4 side | M0 side |
@@ -184,10 +194,11 @@ flowchart LR
   | 4 | HID keyboard reports | `0x28110a4c` send | `0x2000422c` |
   | 5 | free on both cores | | |
 
-- **Rules for a feature.** Register a channel's handler on both cores before sending on it. Keep handlers short
-  and do USB writes outside the IPC task: the stock vendor bulk IN write runs inside the M0's IPC thread and waits
-  for the host to read `0x81` [verified offline], and while it waits the M0 takes no other message from the M4,
-  whose sender keeps its lock until the host reads or USB disconnects. On the M4 the waiting sender is task 12
+- **Rules for a feature.** Use channels 0..5 only, and register a channel's handler on both cores before anything
+  is sent on it (otherwise the receiving core's IPC stops until restart, above). Keep handlers short and do USB
+  writes outside the IPC task: the stock vendor bulk IN write runs inside the M0's IPC thread and waits for the host
+  to read `0x81` [verified offline], and while it waits the M0 takes no other message from the M4, whose sender
+  keeps its lock until the host reads or USB disconnects. On the M4 the waiting sender is task 12
   (`0x281107a8`), which drains the outgoing editor messages into channel 3. The MIDI path (a ring and its own sending
   thread) is the pattern to copy.
 
@@ -213,18 +224,20 @@ flowchart LR
   flags}` from its ring (`0x2819546c`, 40 records, semaphore `0x28195464`, mutex `0x2819561c`). It maps key k to HID
   usage k + 3 (table `0x2809c5f0`: key 1 is usage 4, "a"; 0 is no key), packs the flags into the modifier byte and
   sends the reports with `0x28110a4c`, up to four at a time.
-- **Producer API.** [verified offline] `0x2809c4d8(key, f1, ..., f8)` queues a key-down: key 1..99, then eight
-  modifier flags in the order left Shift, left Alt, left Ctrl, left GUI, right Shift, right Alt, right Ctrl, right
-  GUI (key and the first three flags in r0-r3, the other five on the stack). `0x2809c580()` queues release-all.
-  Both take the mutex, so any task may call them. Keys come out only while the host polls interface 5.
-- **What feeds it.** [verified offline] Only the Command Center Hotkey command (types 12 / 13, see
+- **Producer API.** [verified offline] `0x2809c4d8(key, f1, ..., f8)` queues a key-down: key 0..99 is accepted
+  (0 = no key, 1..99 = HID usages 4..0x66; above 99 it returns 1), then eight modifier flags in the order left
+  Shift, left Alt, left Ctrl, left GUI, right Shift, right Alt, right Ctrl, right GUI (key and the first three flags
+  in r0-r3, the other five on the stack). `0x2809c580()` queues release-all. Both take the mutex, so any task may
+  call them. Keys come out only while the host polls interface 5. The ring holds 40 records; a key queued while it
+  is full is dropped with no error, so queue no more than the sender can drain.
+- **What feeds it.** [verified offline] Only the Command Center Hotkey command was found (types 12 / 13, see
   [controllers.md](controllers.md)). `0x280a1c4c(cc, slot, pressed)`: a press queues a key-down with parameter 4 as
   the key (1..99) and parameters 1..3 each selecting one modifier (1..8 in the flag order above, 0 none); a release
   queues release-all; the EXP toe slot (18) releases right after the press. Its callers are the footswitch / toe
   handler `0x280a2020`, the instant commands `0x280a25c4`, the preset-load sender `0x280a2284`, the wait timers
   (`0x280a1e58`) and snapshot recall `0x280db1ec` (only entries that differ from the previous snapshot).
-  Release-all also comes from those and from the preset event handler `0x280a257c`. Nothing else calls
-  `0x2809c4d8`.
+  Release-all also comes from those and from the preset event handler `0x280a257c`. No other caller of
+  `0x2809c4d8` was found.
 
 ### The ECOM bus
 
@@ -252,12 +265,12 @@ flowchart LR
 
 - **Free resources** [verified offline]: IPC channel 5; USB endpoint 2 (IN and OUT) and endpoint 5 OUT, which the
   bulk helpers can serve; one M0 thread slot; six free class-handler slots; string indexes 5 and 8. TIMER2 and
-  TIMER3 are unused on both cores ([kernel.md](kernel.md)), and the M0 enables no timer interrupt.
-- **Free M0 RAM** [verified offline, static]: `0x20009970..0x2000be00` (about 9.3 KB). No M0 or M4 code points
-  into it: the M0 uses `0x20006800..0x20009570` (data), `0x20009570..0x20009970` (main's stack),
-  `0x2000be00..0x2000c000` (its main stack) and the mailboxes from `0x2000c000`; the only AHB SRAM addresses in M4
-  code are the two mailboxes. To confirm on a unit, read the range twice, minutes apart, with USB audio, MIDI and
-  HX Edit active: unchanged means unused.
+  TIMER3 are unused on both cores ([kernel.md](kernel.md)), and no M0 code was found that enables a timer interrupt.
+- **Free M0 RAM** [verified offline, static]: `0x20009970..0x2000be00` (about 9.3 KB). No reference into it was found
+  in M0 or M4 code: the M0 uses `0x20006800..0x20009570` (data), `0x20009570..0x20009970` (the main thread's stack),
+  `0x2000be00..0x2000c000` (the MSP, or interrupt, stack) and the mailboxes from `0x2000c000`; the only AHB SRAM
+  addresses found in M4 code are the two mailboxes. To confirm on a unit, read the range twice, minutes apart, with
+  USB audio, MIDI and HX Edit active: unchanged means unused.
 - **Typing on the host.** Queue keys with `0x2809c4d8` and release them with `0x2809c580` (above).
 - **A custom USB interface.** Add an interface and its endpoints to the high-speed configuration. The configuration
   sits right before the strings, so a larger one has to move: point the literal `0x20000cd4` (passed to
@@ -266,9 +279,18 @@ flowchart LR
 - **More audio channels** are not an M0-only change: the I2S frame has 8 slots, fixed by the partner's clocks. On the
   M0 the 8 shows in the ISR's slot counter, the marker spacing, the packet sizes (160 / 192 / 224) and the 8 x 224
   buffers, plus bNrChannels and wMaxPacketSize in the descriptors. [verified offline, from the frame format] 16
-  channels would need a 24.576 MHz bit clock and twice the per-word interrupt work. [inferred, static count] The
-  per-word work is about 95 instructions (ISR loop, receive slot, transmit word), about 130 M0 cycles, so at 384,000
-  words a second it takes about 25-27% of a 204 MHz M0 at 8 channels and about twice that at 16.
+  channels would need a 24.576 MHz bit clock and twice the per-word interrupt work. [inferred, from the cycle model
+  below] The I2S share would double to about 78% and the M0 would be about 95% busy: not workable without a slower
+  RTOS tick or a shorter per-word path.
+- **The M0's CPU budget at 8 channels.** [inferred, from a cycle model: the real handlers were run in an emulator on
+  a steady streaming state (4 OUT packets queued, I2S locked, 11 threads) and each instruction priced with Cortex-M0
+  timings at 204 MHz, zero-wait SRAM, 16 + 16 cycles for interrupt entry and exit] Per millisecond (204,000 cycles):
+  - I2S interrupt: 384 words in 96 interrupts of 4 words, about 206 cycles (108 instructions) a word: about 39%;
+  - USB interrupt (8 OUT and 8 IN completions): 3-5%;
+  - the 10 us RTOS tick, which walks all 11 threads' wake times (about 290 cycles a tick): about 14%;
+  - context switches: about 0.3%.
+  - Total about 56-59% busy, so about 41-44% is left for a feature. Not in the model: bus contention with the M4
+    and the USB DMA, and the 204 MHz clock and 10 us tick themselves (open question 4).
 - **Other sample rates** need SET CUR on the clock (not implemented) and a matching rate on the DSP and I2S side.
 
 ## Open questions
@@ -289,9 +311,9 @@ flowchart LR
 5. **The ECOM device.** Which part answers at `0x58..0x5F` on the P2_3 / P2_4 lines needs the board or its
    datasheet.
 6. **The M0's spare CPU.** No read-only measure exists (the M0 has no cycle counter). A test build that counts idle
-   loops or toggles a pin around the I2S interrupt would check the static estimate (about 25-27% at 8 channels).
-7. **The M0's interrupt-stack peak.** Unit, read-only: read `0x2000be00..0x2000c000` (0x200 bytes) during USB audio;
-   the first byte from the bottom that is not `0xff` marks the deepest use.
+   loops or toggles a pin around the I2S interrupt would check the modelled 41-44% spare at 8 channels.
+7. **The M0's interrupt-stack (MSP) peak.** Unit, read-only: read `0x2000be00..0x2000c000` (0x200 bytes) during USB
+   audio; the first byte from the bottom that is not `0xff` marks the deepest use.
 
 ## Addresses
 
@@ -300,11 +322,11 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | Address | Name | | What |
 |---|---|---|---|
 | `0x100024b4` | clk_readCoreHz | H | core Hz = 12 MHz x (PLL1 MSEL+1) / 2 from CGU 0x40050044 -> 0x10080280 |
-| `0x100024fc` | irq_m0app | H | IRQ1, doorbell from the M0 core: clears the event, posts 0x1008028c (IPC rx task) / 0x1008029c; bad ring indexes -> halt |
+| `0x100024fc` | irq_m0app | H | IRQ1, M0 doorbell: clears the event; posts 0x1008028c (IPC receive task 4) when the M0 -> M4 mailbox holds a message, 0x1008029c (waiting sender) when the M4 -> M0 mailbox was read; stops the M4 if a read counter is ahead of its written counter |
 | `0x100025a0` | ipc_mbxRead_m4 | H | M4 reads one fill from 0x2000c000 |
 | `0x10002604` | ipc_mbxWrite_m4 | H | M4 writes fills to 0x2000c400 |
 | `0x1000268c` | ipc_init_m4 | H | M4 ipc.c: holds M0 in reset (RGU bit 24), clears mailboxes, releases, waits for the M0 handshake |
-| `0x1000a13c` | ecomDrv_task | H | task 16: runs the queued read (0x1000b6dc) or write (0x1000b6ec); polls 5 ms for 10 rounds after a request, else 500 ms (changed from M) |
+| `0x1000a13c` | ecomDrv_task | H | task 16: runs the queued read (0x1000b6dc) or write (0x1000b6ec); polls every 5 ms for 10 rounds after a request, otherwise every 500 ms |
 | `0x1000a3ec` | ecomDrv_init | H | GPIO5\[4\]/GPIO5\[3\] (pads P2_4/P2_3) bit-banged I2C, backing stream at +0x14, mutex 0x10085e7c, task 16 (prio 3) |
 | `0x1000a48c` | ecomDrv_reset | H | clears state, rewinds the stream, resets the bus state (0x1000b534) |
 | `0x1000a4f0` | ecomDrv_read | H | (addr16, len <= 8): queues a read, status 0xff (busy); len > 8 -> status 0xaa |
@@ -317,7 +339,7 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x20000668` | rtos_init | H | idle + main thread, SysTick setup (cpu MHz 0xcc), returns main id |
 | `0x20000a20` | usbState_task | H | waits for USB state events, on 0 stops audio and re-opens bulk IN, sends state to the M4 on IPC channel 0 |
 | `0x20000a74` | appUSB_vendorRequest | H | vendor requests: bRequest 2 audio on/off (wValue), bRequest 0x67 Line 6 ECOM (0x21 read, 0x22 write, 0x12 status, 0x13 data, 0x11 info, 0x01 cmd) |
-| `0x20000bac` | appUSB_init | H | serial string from system word 0, usbd_init with descriptors 0x20005214/0x20005234/0x20005258/0x20005388/0x20005228, vendor handler, state task, audio, MIDI, bulk, HID ... |
+| `0x20000bac` | appUSB_init | H | builds the serial string from system word 0, runs usbd_init with descriptors 0x20005214 / 0x20005234 / 0x20005258 / 0x20005388 / 0x20005228, sets up the vendor handler, state thread, audio, MIDI, bulk and HID, then attaches |
 | `0x20000f30` | usbd_hwInit | H | PLL0USB + BASE_USB0_CLK, USB0 PHY on, controller reset, device mode, dQH 0x20007000, dTD pool 0x20007300, IRQ 8 |
 | `0x200014f8` | usb0_isr | H | USB0 interrupt: setup, complete, NAK, port change (speed), reset, suspend, VBUS/session end |
 | `0x20001950` | ep0_task | H | control state machine (jump table 0x200055dc), standard requests (table 0x200055fc), vendor dispatch |
@@ -328,16 +350,16 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x20002d28` | sys_onIpc | H | IPC channel 0 handler: type 0/1 value stored at 0x20007954/0x20007958 |
 | `0x20002d94` | uac_i2sTxWord | H | next host-playback word for I2S TX; forces slot-0 marker in bit 0; zero word on underrun |
 | `0x20002e14` | uac_i2sRxWord | H | slot pointer in the current IN packet for the next I2S RX word; counts words |
-| `0x20002ea0` | ipc_rxTask | H | M0 IPC reader: 8-byte header, chan <= 6, calls the channel handler; stops for good on an unregistered channel |
+| `0x20002ea0` | ipc_rxTask | H | M0 IPC thread (prio 65): reads the 8-byte header and calls the channel's handler; a message on a channel with no handler stops it for good |
 | `0x20002f04` | ipc_registerChannel | H | (chan < 6, {fn, ctx}) into table 0x2000795c |
-| `0x20002f98` | m0ipc_send | H | M0; {u16 chan,u16 type,u32 len}+data into the shared ring |
+| `0x20002f98` | m0ipc_send | H | M0 IPC send: header {u16 chan, u16 type, u32 len} in one mailbox fill, then the data in the next |
 | `0x20002fe8` | uac_outEpEvent | H | EP 0x03 OUT completions: record length, callback, re-queue 224 B |
 | `0x20003094` | uac_inEpEvent | H | EP 0x83 IN completions: start I2S after 4 packets, choose 160/192/224 B, request restart outside 1..447 words |
 | `0x200031fc` | uac_classRequest | H | clock 0x10: GET CUR 48000, GET RANGE 48000..48000, CLOCK_VALID 1; event 0xe reset |
 | `0x20003780` | usbAudio_restartTask | H | waits for a restart request, then stop + start |
 | `0x200037e0` | usbBulk_outTask | H | M0; reads bulk OUT bytes, forwards to the M4 with ipc_send(3,0,len,buf) |
 | `0x2000388c` | usbBulk_init | H | M0; struct 0x200081a0: IPC chan 3, IN 0x81, OUT 0x01, 512-B packets |
-| `0x20003950` | usbEcom_onIpc | H | IPC channel 2 handler (M4 -> M0): len 1..8 read data into 0x200087c0; len 0 sets status/flags (replaces the M name usbEcom_ctrlRequest) |
+| `0x20003950` | usbEcom_onIpc | H | IPC channel 2 handler (M4 -> M0): length 1..8 = read data into 0x200087c0; length 0 sets the status byte or one of two flags |
 | `0x20003b10` | usbMidi_inTask | H | ring -> bulk IN 0x84 (<= 512 B) while the host is polling |
 | `0x20003bb8` | usbMidi_hostWatch | H | every 10 ms checks the host polls 0x84 (NAK interrupt); drops the ring if not |
 | `0x20003d04` | usbMidi_onIpc | H | IPC channel 1 handler: 4-byte USB-MIDI packets (len %4 == 0, < 64) into the ring if a host is present |
@@ -356,10 +378,13 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x20004a94` | mbx_read | H | reads one fill from 0x2000c400, read++, DMB, SEV |
 | `0x20004af8` | mbx_write | H | writes <=512 B fills to 0x2000c000, written++, DMB, SEV |
 | `0x20004b84` | mbx_init | H | clears 0x2000c400 (M0-up handshake), sets mailbox pointers, enables IRQ1 |
+| `0x20004d14` | irq_save | H | MRS PRIMASK, CPSID i; returns 1 if interrupts were enabled |
+| `0x20004d20` | irq_restore | H | CPSIE i when the argument is non-zero |
 | `0x20004d40` | mutex_lock | H | recursive, no timeout |
 | `0x20004df4` | mutex_unlock | H | hands over to a waiter |
 | `0x20004e88` | sem_wait_raw | H | no timeout; -1 from interrupt context |
 | `0x20004ee4` | sem_post_raw | H | wake first waiter or count up |
+| `0x20004f54` | rtos_tick | H | M0 RTOS tick (from rit_isr every 10 us): masks interrupts, bumps the 64-bit tick 0x20006800, reads 0xe0001004 into the cycle snapshot/sum 0x20006808/0x20006810, walks every thread on the list 0x2000686c (link +0x2c) and wakes those sleeping (+0xc = -2) whose ... |
 | `0x20005148` | thread_start | H | marks a created thread ready, PendSV |
 | `0x20005194` | sleep_us | M | sleep (n+9)/10 ticks; microseconds if the core runs at 204 MHz |
 | `0x20005214` | usbDeviceDescriptor | H | VID 0x0e41 PID 0x4248 bcdDevice 2.00, IAD class, EP0 64 |
@@ -370,36 +395,36 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x200058c4` | uacInBuffers | H | 8 x 224 B capture packets (Floor -> host) |
 | `0x20005fc4` | uacOutBuffers | H | 8 x 224 B playback packets (host -> Floor) |
 | `0x20006800` | m0_tick64 | H | M0 RTOS 64-bit tick (RIT); 0x20006808 CYCCNT snapshot, 0x20006810 sum (no CYCCNT on the M0) |
-| `0x20006af8` | g_uac | H | M0 USB-audio object: +0x30/+0x38 dTD rings, +0x44 IN index, +0x50 u64 I2S words received, +0x58 u64 words sent to USB, +0x70 I2S started, +0x78 restart sem, +0x80 ... |
+| `0x20006af8` | g_uac | H | M0 USB-audio object: +0x30/+0x38 descriptor rings, +0x44 IN index, +0x50 u64 I2S words received, +0x58 u64 words sent to USB, +0x70 I2S started, +0x78 restart sem, +0x80 restart pending, +0x81 streaming |
 | `0x20009510` | g_m0I2s | H | I2S driver state: +0 callback ctx (the UAC object), +8 tx word cb, +0xc rx slot cb, +0x10 error cb, +0x14 locked, +0x18 slot counter |
-| `0x20009530` | m0_timerCallbacks | H | M0 TIMER0..3 callback table; never filled, timer IRQs never enabled on the M0 |
+| `0x20009530` | m0_timerCallbacks | H | M0 TIMER0..3 callback table; no code found that fills it or enables the M0's timer interrupts |
 | `0x2000c000` | mbx_m0ToM4 | H | {u32 written, u32 read, u32 len, u8 data\[512\]} |
 | `0x2000c400` | mbx_m4ToM0 | H | same layout |
 | `0x2809c2cc` | hotkey_task | H | task 21: ring records -> HID reports {modifier byte, usage = table 0x2809c5f0\[key\] = key+3} via 0x281109fc / 0x28110a4c |
 | `0x2809c3f4` | hidKbd_init | H | ring 0x2819546c (10-byte records, 0x190 B), sem 0x28195464, creates task 21 (prio 15), mutex 0x2819561c |
 | `0x2809c490` | hidKbd_start | H | sets run flag +0x210, starts task 21 |
-| `0x2809c4d8` | hotkey_queuePress | H | (key 0..99, 8 modifier flags) -> 10-byte record {0, key, flags} into ring 0x2819546c (object 0x28195250), wakes task 21 |
+| `0x2809c4d8` | hotkey_queuePress | H | (key 0..99, 8 modifier flags; 0 = no key, above 99 returns 1): queues a 10-byte record {0, key, flags} into ring 0x2819546c (object 0x28195250) and wakes task 21; a full ring drops the key |
 | `0x2809c580` | hotkey_queueRelease | H | queues {1, 0...} (all keys up) |
 | `0x2809c5f0` | hidKbd_usageTable | H | 100 bytes: 0, then HID usages 0x04..0x66 for keys 1..99 |
 | `0x280a1c4c` | cc_fireHotkey | H | (cc, slot, pressed): key +0x90, three modifier picks +0x8d..+0x8f -> 0x2809c4d8; release 0x2809c580 (EXP toe slot releases at once) |
 | `0x280a1e58` | cc_waitTask | H | 1 ms task (prio 0x10): counts instant wait timers down and fires the expired instant command |
-| `0x280a2020` | cc_fireSwitch | H | (cc, slot, pressed, ?) footswitch/toe command on press/release: CC, CC toggle, Bank/Prog, Note on/off, MMC, Ext Amp outputs 0x36/0x37, CV out, Hotkey, HX ... |
+| `0x280a2020` | cc_fireSwitch | H | (cc, slot, pressed, ?): runs a footswitch or toe command on press / release (CC, CC toggle, Bank/Prog, Note, MMC, Ext Amp, CV out, Hotkey, HX snapshot / looper); callers found 0x280b52bc, 0x280db1ec |
 | `0x280a2284` | cc_sendOnPresetLoad | H | instants 1-6: timer = wait param x 50 ms (matches the UI) |
-| `0x280a257c` | cc_onPresetEvent | H | Preset-management event handler: event {1,6} -> cc_sendOnPresetLoad; {3,0x11} -> 0x2809c580 (hotkey release, name M) |
+| `0x280a257c` | cc_onPresetEvent | H | preset-management event handler: event {1, 6} -> cc_sendOnPresetLoad; {3, 0x11} -> hotkey release-all 0x2809c580 |
 | `0x280a25c4` | cc_fireInstant | H | (cc, slot, useWait): arms timer = wait param x 5 ms (UI shows x 50 ms); only caller snapshot_select |
-| `0x280db1ec` | snapshot_select | H | select/recall snapshot (model, n<8) -> 0 or -0x2e; reselect toggles back if setting 103; invalid target gets a copy of current without core calls; else per position ... |
+| `0x280db1ec` | snapshot_select | H | select / recall snapshot (model, n < 8) -> 0 or -0x2e; per position sets block bypass, parameter entries, tempo (Tempo Select = Per Snapshot) and Command Center entries; own mutex model+4 |
 | `0x2810c010` | sysEcom_init | H | calls ecomDrv_init, sets 0x28201adc = 1 on success |
 | `0x2810c050` | sysEcom_readCaps | M | reads ECOM 0x80c2 (1 byte, low 3 bits) via the driver, polling status every 10 ms |
-| `0x2810f3cc` | bulkUsb_onIpcRx | H | M4; no Ghidra function; reads payload, calls usbLink_rx |
+| `0x2810f3cc` | bulkUsb_onIpcRx | H | M4 IPC channel 3 handler: reads the payload and passes it to usbLink_rx |
 | `0x2810f45c` | bulkUsb_send | H | M4; ipc_send(3,0,min(len,0x200),data) |
 | `0x2810f604` | ipc_sendSys | H | M4 ipc_send(0, type, value): type 0 serial, type 1 ready |
-| `0x2810f778` | ecomUsb_task | H | task 5: runs ECOM requests queued by the channel-2 handler (0x2810f6f0) with ecomDrv and answers the M0 on channel 2 (changed from M) |
-| `0x2810f9c4` | ipc_rxTask | H | M4; reads IPC headers, dispatches channel 0..5 |
+| `0x2810f778` | ecomUsb_task | H | task 5: runs the ECOM requests queued by the channel-2 handler 0x2810f6f0 with the ECOM driver and answers the M0 on channel 2 |
+| `0x2810f9c4` | ipc_rxTask | H | M4 IPC receive task 4 (prio 65): reads the header and calls the channel's handler (channels 0..5) with the dispatch lock held; a message on a channel with no handler stops it for good |
 | `0x2810fa28` | ipc_registerChannel | H | M4; (chan<6, {fn,ctx}) |
 | `0x2810fac4` | ipc_send | H | M4; (chan,type,len,data) |
 | `0x2810fbf0` | midiUsb_onIpc | H | M4 channel-1 receiver: parses the M0's raw MIDI bytes, stamps time, calls the USB rx callback |
 | `0x2810ff70` | midiUsb_init | H | M4: MIDI parser state, registers channel 1 (0x2810fbf0) |
-| `0x2811007c` | midiManager_rxUsb | H | Same for USB into 0x282c4adc, also gated by 0x282c4ad8 (USB MIDI rx on) |
-| `0x281107a8` | usbMsgChannel_task | H | task 12: drains outgoing editor messages (0x28109e24) to bulkUsb_send (IPC channel 3), then calls completion callbacks; blocks while the host does not read 0x81 (changed ... |
+| `0x2811007c` | midiHub_inputUsb | H | (hub, msg): packs the message, walks hub+0xC (kind-2 channels) calling channel +0x1C under hub+0x24; called by the IPC channel-1 handler (task 4) |
+| `0x281107a8` | usbMsgChannel_task | H | task 12: drains outgoing editor messages (0x28109e24) into bulkUsb_send (IPC channel 3), then runs the completion callbacks; waits while the host does not read 0x81 |
 | `0x28110a4c` | hidKbd_send | H | M4: ipc_send(4, 0, 2*n, reports), n <= 4 |
 | `0x28195250` | g_hidKbd | H | +0 init flag, +0x20c task id, +0x210 run flag, +0x214 sem, +0x21c record ring, +0x3cc mutex (0x2819561c) |

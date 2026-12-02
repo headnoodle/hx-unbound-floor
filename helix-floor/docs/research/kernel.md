@@ -26,14 +26,15 @@ flowchart TD
 ### The kernel
 
 - **Privileged, no SVC.** [verified offline] Tasks run in Thread mode on the process stack, interrupt handlers on
-  the main stack (`0x100001e0..0x100011e0`, 4 KB). Nothing calls SVC: every task runs privileged. Critical sections
+  the main stack (`0x100001e0..0x100011e0`, 4 KB). No SVC call was found: every task runs privileged. Critical sections
   set PRIMASK: `0x100891b8` disables and returns whether interrupts were on [`0x28156b00`], `0x100891c8` restores
   [`0x28156958`]. BASEPRI is not used.
 - **Context switch.** [verified offline] PendSV `0x10088ab0` saves r4-r11 (and s16-s31 when the task has used the
   FPU, lazy stacking) on the task's stack, stores the stack pointer in the task record and calls `0x10089644` to pick
   the next task. Each task's stack has a guard word `0xdeadbeef` at its base; the switch checks the outgoing task's
   guard and stops the M4 (interrupts off, breakpoint) if it is not intact.
-- **State.** [verified offline, verified on a unit: bank-1 read] 64-bit tick `0x10086200`; idle task record pointer
+- **State.** [verified offline, verified on a unit: bank-1 read, a read-only memory read of the local SRAM bank
+  `0x10080000..` on a running unit] 64-bit tick `0x10086200`; idle task record pointer
   `0x10086268`; run-list head `0x1008626c`; used task count `0x10086270`; current task index `0x10086274`; task
   records `0x10086280` (41 records of 0x30 bytes: slots 0..39 and the idle task as 40).
 - **Task record.** [verified offline] +0 saved stack pointer, +4 stack top, +8 stack base (the guard word),
@@ -57,24 +58,25 @@ flowchart TD
   contention is not in the model. Plan on a feature getting at most about three quarters of the M4, less the other
   interrupts.
 - **Ticks can be missed.** [verified offline] The kernel only sets PendSV's priority byte (SHPR3 OR `0x00ff0000`,
-  `0x10088a40`), so SysTick stays at priority 0 with every device interrupt, and its single pending bit holds at
-  most one tick. Any interrupt handler or PRIMASK section that spans two tick edges (longer than 10 us) loses
-  ticks. [inferred] The SPIComm frame handlers, which run whole under PRIMASK (tasks 10/11, below), are the likeliest
-  source. Keep handlers and critical sections well under 10 us, and measure real time with micros (below), not
-  ticks.
-- **No cycle counter.** [verified on a unit] The tick adds DWT CYCCNT deltas into `0x10086210`, but CYCCNT is
-  stopped on the unit (`0x10086208` and `0x10086210` both read `0x40000000`): DEMCR.TRCENA is never set.
-  [verified offline] Nothing else reads those two words, and the tick adds the delta every tick whatever ran, so with
-  TRCENA set the sum would count all elapsed cycles (about 2,040 a tick): an exact clock and a lost-tick detector,
-  not a CPU-load meter. A load meter needs time stamps in the idle task or in the switch.
+  `0x10088a40`), so SysTick stays at priority 0 with every device interrupt, and its single pending bit holds at most
+  one tick. Any interrupt handler or PRIMASK section that spans two tick edges (longer than 10 us) loses ticks.
+  [inferred] The SPIComm frame handlers (SPIComm is the framing of the two DSP links), which run whole under PRIMASK
+  (tasks 10/11, below), are the likeliest source. Keep handlers and critical sections well under 10 us, and measure
+  real time with micros (below), not ticks.
+- **No cycle counter.** [verified offline] The tick adds DWT CYCCNT deltas into `0x10086210`, and no code was found
+  that sets DEMCR.TRCENA, which CYCCNT needs. [verified on a unit: bank-1 read] `0x10086208` and `0x10086210` both
+  read `0x40000000`, so CYCCNT is stopped on the unit.
+  [verified offline] No other reader of those two words was found, and the tick adds the delta every tick whatever
+  ran, so with TRCENA set the sum would count all elapsed cycles (about 2,040 a tick): an exact clock and a lost-tick
+  detector, not a CPU-load meter. A load meter needs time stamps in the idle task or in the switch.
 
 ### Scheduling
 
 - **Priorities 0..70, bigger is more urgent.** [verified offline] Idle is 0, the boot task 1, the per-DSP link
   tasks 70. The run list (built by `0x100895b8` on every task create) holds every used task sorted by priority,
   ties in slot order. PendSV runs the first READY task in it; with none ready it runs the idle task (slot 40, entry
-  `0x10088b1a`, a branch to itself: the core never sleeps). [verified on a unit] The live list was in exactly that
-  order (37 tasks).
+  `0x10088b1a`, a branch to itself: the core never sleeps). [verified on a unit: bank-1 read of the run list] The
+  live list was in exactly that order (37 tasks).
 - **Fully preemptive.** [verified offline] Every wake-up (semaphore post, mutex hand-over, condition broadcast, task
   start, timed wake) pends PendSV, so a more urgent task runs as soon as the waking code leaves its critical section
   or interrupt.
@@ -96,8 +98,8 @@ bank-1 and SDRAM reads] Stack = base, size, peak use (bytes from the top down to
 | 2 | 40 | `0x28089844` | `0x28173a10`, 0x800, 212 | LED ring and strip record sender ([ui.md](ui.md)) |
 | 3 | 20 | `0x28089e60` | `0x28174210`, 0x800, 844 | render ([ui.md](ui.md)) |
 | 4 | 65 | `0x2810f9c4` | `0x282c0238`, 0x800, 156 | IPC receive from the M0 core (semaphore `0x1008028c`) |
-| 5 | 5 | `0x2810f778` | `0x282c00f4`, 0x100, 144 | ECOM requests from USB (`ecomUsb.c`) |
-| 6 | 59 | `0x2808b8c0` | `0x28175adc`, 0x1000, 1312 | 10 ms scan (pot, pedals) |
+| 5 | 5 | `0x2810f778` | `0x282c00f4`, 0x100, 144 | ECOM requests from USB (`ecomUsb.c`; ECOM is the small bus behind USB vendor request 0x67, see [m0_usb.md](m0_usb.md)) |
+| 6 | 59 | `0x2808b8c0` | `0x28175adc`, 0x1000, 1312 | 10 ms scan (switches, pot, pedals); posts the 10 ms UI tick (event class 3) |
 | 7 | 65 | `0x2808b788` | `0x28176adc`, 0x1000, 360 | front-panel link receive (USART0) |
 | 8 | 60 | `0x2810be48` | `0x282002f4`, 0x400, 504 | message layer: the one TaskManager (`0x282006f4`) |
 | 9 | 30 | `0x2810be78` | `0x28200718`, 0x200, 228 | message layer housekeeping every 200 ms |
@@ -128,8 +130,8 @@ bank-1 and SDRAM reads] Stack = base, size, peak use (bytes from the top down to
 | 36 | 16 | `0x280a1e58` | `0x28196ef8`, 0x400, 276 | Command Center wait timers (1 ms) |
 | 40 | 0 | `0x10088b1a` | `0x10086218`, 0x50, 68 | idle |
 
-- **Free slots.** [verified on a unit] 37 of 40 slots are used, so **three are free**. A create with no free slot
-  stops the M4.
+- **Free slots.** [verified on a unit: the used task count `0x10086270` read 37 in a bank-1 read] 37 of 40 slots
+  are used, so **three are free**. [verified offline] A create with no free slot stops the M4.
 - **Creating a task.** [verified offline] `0x10088cb4(entry, prio, stack, size, arg)` [`0x28156770`] returns the
   slot id; it fills the stack with `0xff`, puts the guard word at its base and rebuilds the run list. The task is not
   ready until `0x100896cc(id)` [`0x28156ac8`] starts it. Thread objects create with entry 0, keep a pointer to their
@@ -159,7 +161,7 @@ bank-1 and SDRAM reads] Stack = base, size, peak use (bytes from the top down to
   controller model (0x1C), 5 footswitch model (0x20). The boot listeners are `0x28090ea0` (see
   [helixcore.md](helixcore.md) for what it does with each kind) and `0x28093ed4`.
 - **Task 21, the HID keyboard sender.** It pops 10-byte key records and turns them into USB keyboard reports; the
-  Command Center Hotkey is its only producer. The API and the record format are in [m0_usb.md](m0_usb.md).
+  Command Center Hotkey is the only producer found. The API and the record format are in [m0_usb.md](m0_usb.md).
 - **Task 29, the tap tempo LED.** Every 1 ms, when the app is ready (`0x28093000`), LED flashing is on
   (`0x281b9b40`) and footswitch 11's function is 1 (byte +0x1A of `0x28185324`), it times half a beat (period in ms
   at `0x281b9b3c`) with micros and toggles footswitch 11's ring (mode `0x2808a1d8`, colour `0x2808a17c`). The ring
@@ -207,28 +209,31 @@ message queues or kernel timers; queues are library code (a ring, a mutex and a 
 - **Hardware timers.** [verified offline] The TIMER0..3 interrupts call a callback table (`0x100855fc`, arguments
   `0x1008560c`) filled by `0x10009ab4(cb, arg, n)`; `0x10009934(ms, n)` starts timer n at one interrupt every ms
   milliseconds. The driver's register table is `0x1000c460` (0x1C bytes a timer). The timer start-up `0x10009b60`
-  is the only user: TIMER0 at 1 ms with an interrupt, TIMER1 free-running at 1 MHz without one.
-- **TIMER2 and TIMER3 are free.** [verified offline] No code on either core starts them or touches their registers
-  (`0x400c3000`, `0x400c4000`); the M0 never enables a timer interrupt. Rule for using one with the stock driver:
-  register the callback first (`0x10009ab4`), then start it with `0x10009934`. That start programs an MR0 match, but
-  the stock TIMER2 / TIMER3 handlers clear IR bit 2 / bit 3, so the callback must clear MR0's flag itself (write 1
-  to IR, `0x400c3000` / `0x400c4000`), or the interrupt fires again at once. A slot with no callback is skipped.
+  is the only user found: TIMER0 at 1 ms with an interrupt, TIMER1 free-running at 1 MHz without one.
+- **TIMER2 and TIMER3 are free.** [verified offline] No code on either core was found that starts them or touches
+  their registers (`0x400c3000`, `0x400c4000`), and none that enables a timer interrupt on the M0. Rule for using one
+  with the stock driver: register the callback first (`0x10009ab4`), then start it with `0x10009934`. That start
+  programs an MR0 match, but the stock TIMER2 / TIMER3 handlers clear IR bit 2 / bit 3, so the callback must clear
+  MR0's flag itself (write 1 to IR, `0x400c3000` / `0x400c4000`), or the interrupt fires again at once. A slot with no
+  callback is skipped.
 - **Software timers.** [verified offline] TIMER0's callback posts `0x1008561c` every millisecond; task 23
   (priority 16) then advances the timer manager `0x10085e24` by 1 ms and runs the due callbacks, holding the
   manager's mutex (+0x1C). Create `0x2810910c`, start `0x281091a4(timer, interval)`, stop `0x2810916c`, active
-  `0x2810907c`; `0x10009b9c(timer, ms, cb, arg)` creates and starts in one call. The firmware has exactly one timer
-  object, the L6 Link 2,000 ms timeout `0x28082654` (callback `0x100072bc`, which stops the timer and hands the L6
-  Link client an empty message); it is armed from `0x100072e8` and `0x1000764e`, and no app code makes a timer.
+  `0x2810907c`; `0x10009b9c(timer, ms, cb, arg)` creates and starts in one call. The only timer object found is
+  the L6 Link 2,000 ms timeout `0x28082654` (callback `0x100072bc`, which stops the timer and hands the L6 Link
+  client an empty message; so that client callback also runs in task 23); it is armed from `0x100072e8` and
+  `0x1000764e`. No app code was found that makes a timer.
 - **app_postWork.** [verified offline] `0x28092fac(signal)` queues a `{link, link, callback}` signal for the app
   task (slot 27, priority 59) and posts its semaphore, once per signal; it uses PRIMASK, so it works from tasks and
   interrupts. The callback runs in the app task with the UI listener mutex `0x28175a08` held. See
   [midi.md](midi.md) for a use.
 - **TaskManager.** [verified offline] A job `{link, link, manager, fn}` is queued with `0x281092e8` (PRIMASK and a
   semaphore post, so interrupt-safe, never queued twice); the manager's runner `0x2810925c` runs the jobs one at a
-  time with the manager's mutex held. There is one TaskManager, `0x282006f4` (init `0x2810923c`, called only from
-  the message layer's set-up `0x2810be98`), and task 8 runs it. The message router `0x282002c8` and every message
-  port (editor multiplexer `0x280e9080`, session `0x280e927c`, notify `0x280ebb1c`; each port's job gets the
-  manager in `msgStreamPort_init` `0x2810b7f4`) queue their jobs on it, so a job that blocks stalls every editor
+  time with the manager's mutex held. One TaskManager was found, `0x282006f4` (init `0x2810923c`; its only caller
+  found is the message layer's set-up `0x2810be98`), and task 8 runs it. The message router `0x282002c8` and every
+  message port queue their jobs on it (each port's job gets the manager in `msgStreamPort_init` `0x2810b7f4`):
+  the editor session server `0x280e9080` (stream port 0xED, task 18), the stream multiplexer `0x280e927c` (port
+  0xEF, task 17) and the notify server `0x280ebb1c` (port 0xF0, task 19). So a job that blocks stalls every editor
   port.
 - **Worker pools.** [verified offline] `0x280e93fc` starts a pool task from an object (+0x18 semaphore of up to 60
   jobs, +0x24 stack, +0x28 size, +0x2C priority, +0x3C id, +0x40 name): "Requests" (`0x281c5674`, 24),
@@ -236,10 +241,11 @@ message queues or kernel timers; queues are library code (a ring, a mutex and a 
 
 ### Interrupts
 
-- **One priority.** [verified offline] The vector table is at `0x10000000` (57 entries). No code writes an NVIC
-  priority, so every interrupt and SysTick run at priority 0 and never nest; PendSV is set to the lowest priority.
+- **One priority.** [verified offline] The vector table is at `0x10000000` (57 entries). No NVIC priority write was
+  found, so every interrupt and SysTick run at priority 0 and never nest; PendSV is set to the lowest priority.
   The MemManage, BusFault and UsageFault handlers are not enabled, so faults go to HardFault (below). NMI, SVC,
-  DebugMon and every unused interrupt stop the core (`0x100001bc`). `0x100024d8(irq, on)` is the only NVIC call.
+  DebugMon and every unused interrupt stop the core (`0x100001bc`). `0x100024d8(irq, on)` is the only NVIC access
+  found.
 - **In use:**
   - IRQ1, M0 core doorbell `0x100024fc`: posts the mailbox semaphores, `0x1008028c` (the IPC receive task, 4) and
     `0x1008029c` (a waiting sender). See [m0_usb.md](m0_usb.md).
@@ -250,11 +256,12 @@ message queues or kernel timers; queues are library code (a ring, a mutex and a 
   - IRQ12, TIMER0 `0x10009a14`: the callback table above. IRQ13..15 have handlers of the same shape (`0x10009a3c`,
     `0x10009a64`, `0x10009a8c`) that never fire: TIMER1 runs without a match interrupt and TIMER2 / TIMER3 are
     never started.
-  - IRQ24..27, USART0 / UART1 / USART2 / USART3 (`0x1008979c`, `0x1008983c`, `0x100898dc`, `0x1008997c`, in
-    segment 1): received bytes go to a ring and post the port's receive semaphore; transmit-empty posts its send
-    semaphore. The port states start at `0x100805a0`, 0x34 bytes each (+0 ring buffer, +4 size, +0x10 write index,
-    +0x14 read index); USART0's receive ring is 512 bytes at `0x10080330`. USART0 is the front panel (task 7), UART1 MIDI DIN (22), USART2 the log
-    (1), USART3 L6 Link (24). The writer is `0x10003bfc(port, buf, n)`, 16-byte bursts per transmit-empty.
+  - IRQ24..27, USART0 / UART1 / USART2 / USART3 (`0x1008979c`, `0x1008983c`, `0x100898dc`, `0x1008997c`, in segment
+    1): received bytes go to a ring and post the port's receive semaphore; transmit-empty posts its send semaphore.
+    The port states start at `0x100805a0`, 0x34 bytes each (+0 ring buffer, +4 size, +0x10 write index, +0x14 read
+    index); USART0's receive ring is 512 bytes at `0x10080330`. USART0 is the front panel (task 7), UART1 MIDI DIN
+    (22), USART2 the log (1), USART3 L6 Link (24). The writer is `0x10003bfc(port, buf, n)`, 16-byte bursts per
+    transmit-empty.
   - SysTick, the 10 us tick `0x10089520`; PendSV, the switch.
 
 ### Faults and the log
@@ -264,8 +271,8 @@ message queues or kernel timers; queues are library code (a ring, a mutex and a 
   which copies the eight stacked words (r0-r3, r12, lr, pc, xPSR) into a 32-byte local on the main stack and then
   branches to itself. Nothing is logged and nothing resets. HardFault outranks every interrupt and PendSV, so the
   screen, the switches and the editor link all stop; the M0 core keeps running.
-- **No watchdog.** [verified offline] No segment uses the windowed watchdog (`0x40080000`). A fault or a task that
-  never blocks hangs the unit until power-off.
+- **No watchdog.** [verified offline] No access to the windowed watchdog (`0x40080000`) was found in any segment. A
+  fault or a task that never blocks hangs the unit until power-off.
 - **For a debugger.** [verified offline] When the fault came from a task, the 32-byte copy sits just below the main
   stack top `0x100011e0` and the original frame is on that task's stack.
 - **The log.** [verified offline] `0x28109430(fmt, ...)` is a printf. It does nothing while the gate byte
@@ -275,14 +282,14 @@ message queues or kernel timers; queues are library code (a ring, a mutex and a 
   `0x281fdd9c..0x281ffd9c`), with CR LF when the byte `0x28109640` is set. When the ring has no room the line is
   dropped and the ring-full flag `0x281ffd9c` is set. Either way the semaphore `0x281ffe40` is posted.
 - **Log output.** [verified offline] Task 1 sends the ring in pieces of up to 128 bytes on USART2 at 115200 baud;
-  after a full ring it sends a short marker line and empties it. The error reporter `0x28109a84(code, file, line)` turns an
-  error code into text and logs it; the assert helper `0x28109ce8` logs too. An editor service returns the last
-  formatted line ([editor_protocol.md](editor_protocol.md)).
+  after a full ring it sends a short marker line and empties it. The error reporter `0x28109a84(code, file, line)`
+  turns an error code into text and logs it; the assert helper `0x28109ce8` logs too. An editor service returns the
+  last formatted line ([editor_protocol.md](editor_protocol.md)).
 - **Reading the log without a cable.** [verified offline] The ring holds the most recent 8 KB of log text in RAM, so
   a read-only memory read of `0x281fdd9c..0x281ffd9c` (with the header at `0x281ffda0`, 0x20 bytes, for the
   positions) shows recent "NN|text" lines, errors and asserts included.
-- **Logging rule.** The formatting happens in the shared buffer outside the critical section, so two tasks that log
-  at the same moment can mix their lines. Log from tasks, not interrupts, and keep lines short.
+- **Logging rule.** [verified offline] The formatting happens in the shared buffer outside the critical section, so
+  two tasks that log at the same moment can mix their lines. Log from tasks, not interrupts, and keep lines short.
 
 ### What is safe from where
 
@@ -293,26 +300,46 @@ message queues or kernel timers; queues are library code (a ring, a mutex and a 
   check and would put the interrupted task to sleep.
 - **An interrupt handler a feature adds** should not use the FPU [verified offline]: the kernel's "in an interrupt"
   test `0x100891d0` is true only while CONTROL reads 0. A handler's first FP instruction sets CONTROL.FPCA (lazy
-  stacking stays on: FPCCR is never written), so after it the handler counts as a task and the task-only calls
+  stacking stays on: no write to FPCCR was found), so after it the handler counts as a task and the task-only calls
   would try to block.
 - **Who holds which lock** [verified offline]: the HelixCore lock (`dsp_model_lock`, core+8, recursive, taken by
-  every HelixCore call) is taken by the app task (27), the editor session (18), the Requests worker (31; a 0x15
-  rebuild holds it throughout), the DSP receive tasks (13, 14: the meter callback, see
+  every HelixCore call) is taken by the app task (27), the editor session (18), the Requests worker (31; an editor
+  0x15 write of the edit buffer rebuilds the preset and holds it throughout, see
+  [editor_protocol.md](editor_protocol.md)), the DSP receive tasks (13, 14: the meter callback, see
   [tuner_meters.md](tuner_meters.md)) and the render task (3) while building the NAM meter. The UI listener mutex
   `0x28175a08` is taken by the app task while it drains work and by `ui_postEvent` `0x2808b668`, which runs the UI
   listeners in the posting task: the scan task (6), the front-panel receive task (7), the MIDI receive callbacks
-  (the global CC map `0x280c7d98`, under the MIDI mutex `0x281b8844`) and the UI event set-up. `gui_lock`
-  `0x28178e6c`: widget code. The back-buffer mutex `0x2817590c`: painting. The DSP-manager mutex `0x28156d20`, the
-  port mutexes and the cache mutex (context +0xA498): whoever sends to a DSP. On every path read the order is
-  listener, then HelixCore, then DSP manager / port; take them in that order.
+  (the global CC map `0x280c7d98`, under the MIDI mutex `0x281b8844`; they run in the IPC receive task 4 for USB
+  MIDI and in task 22 for DIN) and the UI event set-up. The preset mutex `0x281ee44c`: preset load, save and delete
+  ([preset_load_save.md](preset_load_save.md)). `gui_lock` `0x28178e6c`: widget code. The back-buffer mutex
+  `0x2817590c`: painting. The DSP-manager mutex `0x28156d20`, the port mutexes and the cache mutex (context
+  +0xA498): whoever sends to a DSP.
+- **Lock order.** [verified offline: a call-graph search from all 126 callers of `dsp_model_lock`, over direct
+  calls; the only indirect calls made under that lock are the notice callbacks, which only copy into the event bus]
+  The orders found are:
+  - MIDI mutex, then listener mutex: the CC map's pedal post (`0x2808c140`). No code found that holds the listener
+    mutex takes the MIDI mutex.
+  - MIDI mutex, then preset mutex, then HelixCore: the CC 74 save (`0x28104618` -> `0x281071ac`). It releases them
+    all and then posts a preset event on the event bus (`0x280f7cf0`); no path from it to the listener mutex was
+    found.
+  - listener mutex, then preset mutex or HelixCore: switch handlers (task 6) and app work (task 27), for example a
+    preset load from a footswitch or the MIDI worker.
+  - preset mutex, then HelixCore: preset loads.
+  - HelixCore, then DSP manager / port. The DSP receive tasks run their notify callbacks with no DSP-manager lock
+    held, so the meter callback takes HelixCore without holding a DSP lock.
+  - No path was found that holds HelixCore and then takes the listener mutex.
+- **Rule:** take them in the order MIDI, listener, preset, HelixCore, DSP manager / port, and never take one of them
+  while holding a later one in that list. One stock path takes HelixCore before the preset mutex (a save to another
+  slot, which calls the preset load under HelixCore); see [preset_load_save.md](preset_load_save.md) for how to stay
+  clear of it.
 
 ## Where to run feature code
 
 - **Default: `app_postWork`.** From any task or interrupt; the callback runs in the app task (59) with the listener
   mutex held, where HelixCore and UI calls are fine. Keep each item short: footswitch handling and the screen wait
   behind it.
-- **UI listeners** run in whichever task posts the event (scan task 6, panel task 7, the app task, MIDI receive), so
-  a slow listener stalls the switch scan or the panel link.
+- **UI listeners** run in whichever task posts the event (scan task 6, the panel receive task 7, the app task 27,
+  MIDI receive in task 4 or 22), so a slow listener stalls the switch scan or the panel link.
 - **Editor commands.** Sync handlers run in the editor session task (18, priority 25). The stream heartbeats come
   from the message layer (tasks 8 and 9), so a blocked handler stops only its own stream's commands, but it should
   still not block. Long work goes to the Requests worker (31), as the stock async commands do
@@ -342,8 +369,6 @@ message queues or kernel timers; queues are library code (a ring, a mutex and a 
 2. **The tick's real CPU share.** No read-only measure exists (CYCCNT is stopped, and its sum counts elapsed cycles
    anyway). A test build with time stamps in the idle task or the context switch would settle it against the
    modelled 20-24%.
-3. **A reverse lock order.** No path was found that holds the HelixCore lock and then posts a UI event (taking the
-   listener mutex); the MIDI CC 74 save path from `0x280c7d98` is the one not yet followed.
 
 ## Addresses
 
@@ -353,8 +378,8 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 |---|---|---|---|
 | `0x100001bc` | defaultHandler | H | bkpt; b . for NMI, SVC, DebugMon and all unused IRQs |
 | `0x100001c0` | hardFault | H | (see the note) |
-| `0x100024d8` | nvic_enable | H | (irq, on): ISER/ICER bit; the only NVIC access in the M4 code (no priority writes: all IRQs and SysTick at 0) |
-| `0x100024fc` | irq_m0app | H | IRQ1, doorbell from the M0 core: clears the event, posts 0x1008028c (IPC rx task) / 0x1008029c; bad ring indexes -> halt |
+| `0x100024d8` | nvic_enable | H | (irq, on): sets the ISER / ICER bit; the only NVIC access found in the M4 code (no priority write found: all IRQs and SysTick at 0) |
+| `0x100024fc` | irq_m0app | H | IRQ1, M0 doorbell: clears the event; posts 0x1008028c (IPC receive task 4) when the M0 -> M4 mailbox holds a message, 0x1008029c (waiting sender) when the M4 -> M0 mailbox was read; stops the M4 if a read counter is ahead of its written counter |
 | `0x10002c7c` | spiComm_parseRx | M | SPIComm rx handler for one 1 KB frame; swaps halfwords of header/trailer; runs under PRIMASK |
 | `0x10002edc` | spiComm_buildTxFrame | H | 1 KB frame {0xfacef00d, seq<<24/chan<<16/words, payload, 0xd00fecaf at end} |
 | `0x10003264` | irq_lcd | H | IRQ7: LCD frame swap, posts 0x10080590 |
@@ -362,27 +387,27 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x10004a94` | irq_sdio | H | IRQ6: eMMC interrupt, posts 0x1008070c / 0x10080714 |
 | `0x100053e8` | irq_gpdma | H | IRQ2: clears channel status, calls per-channel callback table 0x10081b44 (args 0x10081b64) with PRIMASK set |
 | `0x10005d50` | spiLink_dmaDone | H | SSP DMA completion callback: posts ctx+0x44 (wakes task 10/11) |
-| `0x10005d58` | dspSpiLink_task | H | tasks 10/11: per completed block flips buffer index, calls rx handler (ctx+0x1c) on the received 1 KB block and tx builder (ctx+0x24) on the next tx block, queues the ... |
+| `0x10005d58` | dspSpiLink_task | H | tasks 10 / 11 (prio 70): per completed 1 KB block flips the buffer index, runs the receive handler (ctx+0x1c) on the block just received and the transmit builder (ctx+0x24) on the next transmit block, then queues the next pair |
 | `0x10005e68` | dspSpiLink_open | H | (link 0/1): pins, SSP0 (link 0) or SSP1 (link 1) 16-bit 20 MHz, two mutexes, 500 us settle |
 | `0x10006190` | dspSpiLink_setRxHandler | H | (link, fn, arg) -> ctx+0x1c/+0x20 under mutex ctx+0x10 |
 | `0x100061c4` | dspSpiLink_setTxBuilder | H | (link, fn, arg) -> ctx+0x24/+0x28 under mutex ctx+0x10 |
-| `0x100067ac` | midiDin_rxTask | H | Reads UART bytes, echoes each byte when soft-thru flag 0x10083f08 = 1, parses with 0x10006f28 into 0x10082c68 and calls the registered rx callback (0x10082cf0 = ... |
+| `0x100067ac` | midiDin_rxTask | H | task 22: reads UART1 bytes, echoes each one when the soft-thru flag 0x10083f08 is 1, parses them with 0x10006f28 into 0x10082c68 and calls the registered receive callback (0x10082cf0, the MIDI manager's 0x28110104) |
 | `0x10006ac0` | l6LinkBC_watchdog | H | every 100 ms: gap since last link byte (u64 0x10084340) > 650 ms while flag 0x10084348 = 0 -> flag 1, cb(0); gap <= 650 ms while flag 1 -> flag 0, cb(1); cb at 0x10083f0c |
 | `0x10006b44` | l6LinkBC_rxTask | H | UART 3 bytes -> MIDI byte parser 0x10006f28 -> ring 0x285a3410 (4 x 0x50 B), signals semaphore 0x10084320 |
 | `0x100072bc` | l6Link_onTopologyTimer | H | timer callback: calls the app callback (+0x140) with event 0 |
 | `0x100072e8` | l6Link_truncateDevices | H | (n<=4) clears device records from n on, sets count n, restarts the 2 s topology timer 0x28082654 |
-| `0x100073a4` | l6Link_rxTask | H | reads ring messages: channel messages -> unit with address = channel, its +4 handler, then app event 1; Line 6 SysEx -> unit matched by address/product/subtype, its +0 ... |
+| `0x100073a4` | l6Link_rxTask | H | task 26: channel messages go to the unit whose address is the channel (its +4 handler), Line 6 SysEx to the unit matched by address, product and subtype (its +0 handler), then app event 1; also handles identity replies and discovery |
 | `0x100091ec` | variaxDrv_rxTask | H | Packet type 1 = connection status (sends 07 00 2A 01 on connect, calls status cb); type 3 = MIDI bytes -> parser -> message cb |
 | `0x10009934` | timer_startPeriodic | H | (ms, n): NVIC on, PR = 204*ms-1, MR0 = 999 -> one interrupt every ms milliseconds |
 | `0x10009a14` | irq_timer0 | H | IRQ12-15 share the shape (0x10009a3c/64/8c): clear IR, call table 0x100855fc\[n\](0x100890fc\[n\], 0x1008560c\[n\]) |
-| `0x10009a64` | irq_timer2 | H | IRQ14: writes IR = 4 (MR2 flag, not MR0), calls callback slot 2 if set; TIMER2 is never started |
-| `0x10009a8c` | irq_timer3 | H | IRQ15: writes IR = 8, calls callback slot 3 if set; TIMER3 is never started |
+| `0x10009a64` | irq_timer2 | H | IRQ14: writes IR = 4 (the MR2 flag, not MR0) and calls callback slot 2 if set; no code found that starts TIMER2 |
+| `0x10009a8c` | irq_timer3 | H | IRQ15: writes IR = 8 and calls callback slot 3 if set; no code found that starts TIMER3 |
 | `0x10009ab4` | timer_setCallback | H | (cb, arg, n): hardware timer callback slot |
 | `0x10009ae4` | softTimer_task | H | task 23, prio 16: each TIMER0 post advances manager 0x10085e24 by 1 ms and fires due timers |
 | `0x10009b60` | timers_init | H | TIMER0 1 ms with callback 0x10009b10 (posts 0x1008561c), TIMER1 free-running at 1 MHz |
-| `0x10009b9c` | softTimer_add | H | (timer, ms, cb, arg): create + start on manager 0x10085e24 via thunks; callers 0x100072e8, 0x1000764e (L6 Link) (changed from M) |
+| `0x10009b9c` | softTimer_add | H | (timer, ms, cb, arg): creates and starts a timer on manager 0x10085e24; callers found 0x100072e8 and 0x1000764e (L6 Link) |
 | `0x10009bcc` | micros | H | TIMER1 counter, 1 us, 32-bit free-running (veneer 0x28156d10) |
-| `0x1000a13c` | ecomDrv_task | H | task 16: runs the queued read (0x1000b6dc) or write (0x1000b6ec); polls 5 ms for 10 rounds after a request, else 500 ms (changed from M) |
+| `0x1000a13c` | ecomDrv_task | H | task 16: runs the queued read (0x1000b6dc) or write (0x1000b6ec); polls every 5 ms for 10 rounds after a request, otherwise every 500 ms |
 | `0x1000c460` | timer_regTable | H | TIMER0..3, 0x1c B each: IR, TCR, TC, PR, MCR, MR0 addresses + IRQ number (12..15) |
 | `0x1000cc74` | dspMgr_rxThread | H | token replies also go to listener nodes {token, cb, arg, oneShot, next} at ctx+0x24C (one-shot ones unlinked and freed to the pool ctx+0x228); stock code never adds one |
 | `0x10080330` | g_uart0RxRing | H | 512-byte receive ring of the panel link (holds the last ~32 panel messages) |
@@ -394,11 +419,11 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x1008626c` | os_runList | H | head of the priority-sorted list of all used TCBs (next at +0x2C) |
 | `0x10086270` | os_taskCount | H | used TCBs: 37 on the unit (3 free of 40) |
 | `0x10086274` | os_currentIdx | H | index of the running task (40 = idle) |
-| `0x10086280` | os_tcbTable | H | 41 x 0x30: +0 SP, +4 stack top, +8 base (guard 0xdeadbeef), +0xC wait object (-2 sleep), +0x10 id, +0x14 flags (1 used, 2 ready, 4 exited), +0x18/+0x1C prio, +0x20 ... |
+| `0x10086280` | os_tcbTable | H | 41 records of 0x30 bytes (slots 0..39, idle 40): +0 SP, +4 stack top, +8 base (guard 0xdeadbeef), +0xC wait object (-2 sleeping), +0x10 id, +0x14 flags (1 used, 2 ready, 4 exited), +0x18 / +0x1C prio, +0x20 entry, +0x24 wake tick, +0x28 user word, +0x2C next |
 | `0x10088a30` | os_entry | H | fills the first stack with 0xff, PendSV priority 0xFF (SHPR3), PSP, os_init(boot 0x2811525d), CONTROL=2, starts task 0 |
 | `0x10088ab0` | os_pendSV | H | context switch: r4-r11 (+s16-s31 if FP used) on PSP, SP to TCB+0, picks next via 0x10089644 |
 | `0x10088b1a` | os_idle | H | idle task body: b . (no WFI) |
-| `0x10088c1c` | os_taskExit | H | (see the note) |
+| `0x10088c1c` | os_taskExit | H | where every task's entry returns: clears READY, sets exited, wakes the tasks joined on it, pends PendSV |
 | `0x10088c80` | os_setUserWord | H | (id, value) -> TCB+0x28 (veneer 0x28156c48) |
 | `0x10088c98` | os_getUserWord | H | (id) -> TCB+0x28, 0 if id > 39 (veneer 0x28156808) |
 | `0x10088cb4` | os_taskCreate | H | (entry, prio, stack, size, arg) -> id; stack filled with 0xff; task NOT ready until os_taskStart; no free TCB of 40 -> cpsid i; bkpt (veneer 0x28156770) |
@@ -408,16 +433,16 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x10088dec` | os_uptimeUs | H | 64-bit tick*10 = microseconds (veneer 0x28156988) |
 | `0x10088e0c` | os_taskJoin | H | (id): waits (untimed) until the task exits; -1 if already exited; 0 in an ISR or for self |
 | `0x10088e94` | os_currentId | H | current task index, -1 in an ISR (veneer 0x28156a68) |
-| `0x10088fb8` | os_sysTickSetup | H | (MHz, 10): SysTick LOAD = MHz*10-1 on the core clock (10 us tick), TICKINT; DWT CYCCNTENA (DEMCR.TRCENA never set) |
+| `0x10088fb8` | os_sysTickSetup | H | (MHz, 10): SysTick LOAD = MHz x 10 - 1 on the core clock (10 us tick), TICKINT; sets DWT CYCCNTENA (no write to DEMCR.TRCENA found) |
 | `0x1008910c` | mutex_init | H | PODPlay Mutex.c init -> os_mutexInit (veneer 0x28156cc8) |
 | `0x10089148` | mutex_lock | H | PODPlay Mutex.c lock: os_mutexLock; on error logs -38 (file Mutex.c, line 20) via 0x28109a84 and returns without the lock (veneer 0x281567e0) |
 | `0x10089168` | mutex_unlock | H | PODPlay Mutex.c unlock (veneer 0x281569f8) |
 | `0x10089174` | os_semCreate | H | (sem, init, max) -> os_semInit (veneer 0x28156750) |
 | `0x100891b8` | os_irqSave | H | PRIMASK set, returns 1 if interrupts were on (veneer 0x28156b00) |
 | `0x100891c8` | os_irqRestore | H | cpsie i if arg != 0 (veneer 0x28156958) |
-| `0x100891d0` | os_inIsr | H | clz(CONTROL) >> 5: true only for CONTROL == 0; an FPU-using handler (FPCA = 1) counts as a task (changed from M) |
+| `0x100891d0` | os_inIsr | H | clz(CONTROL) >> 5: true only while CONTROL is 0, so a handler that has used the FPU (FPCA = 1) counts as a task |
 | `0x100891dc` | os_mutexInit | H | {owner 0, count 0} |
-| `0x100891e8` | os_mutexLock | H | recursive {owner TCB, count}; untimed; ISR -> -1; owner busy -> wait (TCB+0xC = mutex); failed wake check spins forever with interrupts on; no priority inheritance ... |
+| `0x100891e8` | os_mutexLock | H | recursive {owner, count}, no timeout; from an interrupt returns -1; a busy mutex makes the caller wait (record +0xC = the mutex); no priority inheritance (veneer 0x28156758) |
 | `0x10089258` | os_mutexTryLock | H | takes it if free or own (count+1), else -1; ISR -> -1 (veneer 0x28156c90) |
 | `0x1008929c` | os_mutexUnlock | H | count-1; at 0 hands it to the first waiter in run-list order (highest prio) with count 1 and PendSV; in an ISR no owner check (veneer 0x28156980) |
 | `0x1008931c` | os_semInit | H | (sem, max, init): max 0 means 0xfffffffe; count = min(init, max) |
@@ -431,62 +456,68 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x100895b8` | os_buildRunList | H | links every used TCB via +0x2C sorted by +0x1C descending, ties by TCB index; head 0x1008626c, count 0x10086270 |
 | `0x10089644` | os_pickNext | H | halts if the outgoing task's guard 0xdeadbeef is gone; runs the first READY task of the run list, else idle (40) |
 | `0x100896cc` | os_taskStart | H | (id): sets READY if used and not exited, PendSV; no ISR check, PRIMASK only (veneer 0x28156ac8) |
-| `0x1008971c` | os_sleepUs | H | sleep ceil(us/10) ticks (min 1) from now; no ISR check (would sleep the interrupted task); scan task sleep(10000) = 10 ms; boot task sleep(1000000) seen ~0.75 s from ... |
-| `0x28082654` | l6Link_timeoutTimer | H | the only software timer: 2000 ms, callback 0x100072bc (stops itself, calls the L6 Link client callback +0x140 with an empty message) |
-| `0x28089844` | uiDisplay_stripTask | H | task: waits sem 0x281752fc; copies dirty ring records to 0x28175250 and sends each with uiComm 0x28156a40(3, rec, 0xc); copies dirty strip records to 0x28174dfc, clears ... |
+| `0x1008971c` | os_sleepUs | H | sleeps ceil(us / 10) ticks (at least 1) from now; task only (it has no interrupt check); the scan task's sleep(10000) is 10 ms (veneer 0x28156af0) |
+| `0x28082654` | l6Link_timeoutTimer | H | the only software timer found: 2000 ms, callback 0x100072bc (stops itself, calls the L6 Link client callback +0x140 with an empty message) |
+| `0x28089844` | uiDisplay_panelSendTask | H | task 2, the ring / strip sender: waits on sem 0x281752fc; sends dirty ring records as type 3 (12 bytes) and dirty strip records whole as type 2 to the panel MCU |
 | `0x28089e60` | uiDisplay_renderTask | H | GUI paint loop: waits sem 0x281752e8, paints first visible layer node (list 0x281739e0) and view node (list 0x28175908) into back buffer, flips |
 | `0x2808a17c` | uiDisplay_setLedRingColor | H | (fs<12, 0x00BBGGRR): stores R,G at +8 and B at +0xa of the ring record, marks dirty, signals the strip task (sem 0x281752fc) |
 | `0x2808a1d8` | uiDisplay_setLedRingMode | H | (fs<12, m): m 0->code 1 (off), 1->2 (lit), 2->6, 3->10 at record +1, marks dirty, signals |
 | `0x2808b668` | ui_postEvent | H | synchronous dispatch to listeners of event class; drops classes 1,2,6 while \[0x28177adc\] |
 | `0x2808b788` | ui_panelCommTask | H | uiEvent.c task prio 0x41: reads uiComm 0x10002754, posts type-1 messages as events |
 | `0x2808b8c0` | ui_inputScanTick | H | 10 ms: footswitch scan 0x2808b7e0, detect inputs 0x2808b6c0, volume pot (0x100065f4 / 1023 -> class 4 code 0), expression pedals (class 6) |
+| `0x2808c140` | ui_postPedalFromMidi | H | (pedal, value 0..127): class-6 event {6, pedal, value/127.0} via ui_event_post; tail-called by the MIDI CC map at 0x280c8262 |
 | `0x2808ff54` | app_task | H | task 27, prio 59: created with entry 0 by app_taskSetup, entry set by app_init; runs app_postWork items |
 | `0x28090ea0` | app_busSubscriber | H | event-bus subscriber (task 30): switch on bus type 0 preset events, 1 core notices, 2 setting notices, 3 Variax, 4 controller model, 5 footswitch model |
 | `0x28092fac` | app_postWork | H | Queue a signal {link,link,callback} on the app work list 0x2817f2b4 and wake sem 0x2817f2a8 unless already queued |
 | `0x2809c2cc` | hotkey_task | H | task 21: ring records -> HID reports {modifier byte, usage = table 0x2809c5f0\[key\] = key+3} via 0x281109fc / 0x28110a4c |
-| `0x2809c660` | midiClkIn_drain | H | task 32: 8-byte events {port, kind 0..3, -, -, u32 time} -> 0x2811193c / 0x281119b4 / 0x281119f0(time) / 0x28111978 on instance +0x24 (port 0) or +0x24c (changed from M) |
-| `0x2809c730` | clkIn_timeTask | H | task 33: every 500 ms under mutexes 0x28195624+0x4ec/+0x4f4 calls 0x281118e8(uptime) |
-| `0x2809c788` | clkModule_task | H | task 34: 12-byte records from ring 0x28196a18 (sem 0x28196a08, mutex 0x28196a10) -> listener lists 0x28195628/30/38/40 by kind; kind 3 value/10 as float |
+| `0x2809c660` | midiClkIn_drain | H | task 32: 8-byte events {port, kind 0..3, -, -, u32 time} -> 0x2811193c / 0x281119b4 / 0x281119f0(time) / 0x28111978 on clock-in instance +0x24 (port 0) or +0x24c (port 1) |
+| `0x2809c730` | midiClk_timeoutTask | H | every 500 ms sends event 9 (uptime us) to every tracker (0x281118e8) |
+| `0x2809c788` | midiClk_notifyTask | H | ring 0x28196a18 (12-B {port, -, event{kind, -, value}}): tracker kind 0/2 -> list 0, 1 -> list 1, 3 -> list 2, 4 -> list 3 with tenths/10 as float |
 | `0x2809cc8c` | midiClkSend_task | H | F8 to USB (+0x290) / DIN (+0x291) every period; skips missed ticks; os_sleepUs(due-now); sem wait when both off |
 | `0x280a1e58` | cc_waitTask | H | 1 ms task (prio 0x10): counts instant wait timers down and fires the expired instant command |
-| `0x280c7d98` | midiIO_globalCC_cc74 | H | case 0x4a (CC 74, any value): saves the live preset to the current slot from the MIDI receive context, without the snapshot capture |
-| `0x280dd590` | tempoLed_task | H | task 29: 1 ms loop; when app ready, 0x281b9b40 set and fs 11 function = 1, toggles fs 11 ring every half beat (ms at 0x281b9b3c); off while overlay 1/2 (changed from M) |
+| `0x280c7d98` | midiIO_globalCC | H | global CC map (cases 1..0x51): CC 1-3 pedals, 49-59 key ring, 60-67 looper / tap, 68 tuner, 69 snapshot, 71 footswitch mode, 72 preset up/down, 74 save, 75-80 parameters, 81 page step |
+| `0x280dd590` | tempoLed_task | H | task 29: every 1 ms, while the app is ready, flash flag 0x281b9b40 is set and FS12's function type is 1, switches ring 11 lit / off every half beat (period in ms at 0x281b9b3c); ring off while overlay 1 or 2 shows |
 | `0x280e9080` | appEditServer_start | H | stream port 0xED server (editor) |
 | `0x280e927c` | msgPortMux_start | H | stream port 0xEF server (librarian/updater/identity) |
-| `0x280e93fc` | workerPool_start | H | (pool): sem +0x18 (max 60), creates task 0x280e9888 with prio +0x2C, stack +0x24/+0x28, id at +0x3C, name at +0x40; pools Requests 0x281c5674 (24), Notifications ... |
+| `0x280e93fc` | workerPool_start | H | (pool): semaphore +0x18 (up to 60 jobs), creates task 0x280e9888 with priority +0x2C, stack +0x24 / +0x28, id +0x3C, name +0x40; pools Requests 0x281c5674 (24), Notifications 0x281c5620 (24), Event Dispatcher 0x281c3b08 (61) |
 | `0x280e9888` | usbRequests_workerTask | H | waits on its job semaphore (untimed), pops one job, runs it to the end; jobs run one at a time |
 | `0x280e9e10` | bandstationMsgServer_task | H | accept loop, then session |
 | `0x280ebb1c` | notifyServer_start | H | stream port 0xF0 |
-| `0x280f7cf0` | evq_post | H | (kind, data, size): queues {kind, copy} on the event container 0x281db354 dispatch queue |
+| `0x280f7cf0` | evq_post | H | (kind, data, size): copies the data into a node from the bus arena and queues it (item type 2, kind in the payload) on the event container 0x281db354; dropped when the arena has no room |
 | `0x280f7d64` | evq_task | H | task 30: waits +0x2c, pops items, calls the handler (+0x14 = 0x280f8004), frees the item |
-| `0x280f8120` | evq_init | H | container 0x281db354: mutex, allocators, dispatch queue with task 30 (prio 61, stack 0x281d8b30, 0x1400), dispatcher 0x280f8004 |
-| `0x280f823c` | evq_subscribe | H | (fn, ctx): adds a listener; fn(ctx, payload) runs in task 30 for kinds 0 and 2 |
+| `0x280f8120` | bus_init | H | event bus 0x281db354: stack arena 0x281d8b28 (0x2800, pool 0x281db348), task stack 0x1400 prio 0x3D; event arena 0x281d5728 (0x3400), heap 0x281d56fc (+0x14 size, +0x18 buffer, +0x1C carved), pool 0x281d571c |
+| `0x280f823c` | evq_subscribe | H | (fn, ctx): adds a listener; fn(ctx, payload) runs in task 30 for every posted event (event kinds 0..5) |
+| `0x28104618` | preset_saveToSlot | H | 0x281071ac then event 0x0301 |
+| `0x281071ac` | preset_saveLocked | H | (lock order) preset mutex 0x281ee44c around market info, file write and raw write (each takes the HelixCore lock inside); no UI post |
 | `0x2810910c` | softTimer_create | H | (timer, mgr, cb, arg...): init fields, link |
 | `0x2810916c` | softTimer_stop | H | unlinks a timer |
 | `0x281091a4` | softTimer_start | H | (timer, interval64): links into the manager's active list |
-| `0x2810923c` | taskMgr_init | H | (mgr): sem +0xc, mutex +4, job list +0x1c; only caller dsp_msg_layer_init (one TaskManager 0x282006f4) |
+| `0x2810923c` | taskMgr_init | H | (mgr): sem +0xc, mutex +4, job list +0x1c; only caller found the message layer set-up 0x2810be98 (one TaskManager, 0x282006f4) |
 | `0x2810925c` | taskMgr_run | H | waits the manager sem, then runs every queued job's fn with the manager mutex held |
 | `0x281092e8` | taskMgr_schedule | H | PODPlay TaskManager: queue a job {link,link,mgr,fn} once, under PRIMASK, and post the manager sem; ISR-safe |
-| `0x28109340` | log_task | H | (see the note) |
+| `0x28109340` | log_task | H | task 1: waits 0x281ffe40, sends the log ring in pieces of up to 128 bytes on USART2 (0x10003bfc, port 2); after a full ring sends a short marker line and empties the ring |
 | `0x28109430` | log_printf | H | %02d/+task id + text (<=0x80) into 0x281ffdc0 when 0x281fdd99 set; len 0x28200054, pending flag 0x28200058; also queued to a ring 0x281ffda0 |
-| `0x2810952c` | log_init | H | pin set-up, opens UART port 2 (USART2) at 115200 (passed as a double), 8 KB ring 0x281ffda0 on 0x281fdd9c, sem 0x281ffe40, creates/starts task 1 (prio 65, stack ... |
+| `0x2810952c` | log_init | H | opens USART2 at 115200, sets up the 8 KB ring 0x281ffda0 on 0x281fdd9c and sem 0x281ffe40, creates and starts task 1 (prio 65, stack 0x281ffe50, 0x200), sets 0x281fdd99 = 1; called early by app_main |
 | `0x28109a84` | log_error | H | (code, file, line): maps the error code to a text (jump table) and prints it through log_printf; returns the code |
 | `0x28109d2c` | app_hardFault | H | copies the 8 stacked words (r0-r3, r12, lr, pc, xPSR) to a 32-byte local on the MSP, then b . forever; no log, no reset |
 | `0x2810b7f4` | msgStreamPort_init | M | (port,link,buf,0x200,0x100) |
 | `0x2810be48` | msgLayer_task | H | task 8, prio 60: starts task 9 then runs TaskManager 0x282006f4 forever |
 | `0x2810be78` | msgLayer_tick | H | task 9, prio 30: every 200 ms 0x2810a544(0x28200280, 200) |
-| `0x2810f778` | ecomUsb_task | H | task 5: runs ECOM requests queued by the channel-2 handler (0x2810f6f0) with ecomDrv and answers the M0 on channel 2 (changed from M) |
-| `0x2810f9c4` | ipc_rxTask | H | M4; reads IPC headers, dispatches channel 0..5 |
-| `0x281107a8` | usbMsgChannel_task | H | task 12: drains outgoing editor messages (0x28109e24) to bulkUsb_send (IPC channel 3), then calls completion callbacks; blocks while the host does not read 0x81 (changed ... |
+| `0x2810f778` | ecomUsb_task | H | task 5: runs the ECOM requests queued by the channel-2 handler 0x2810f6f0 with the ECOM driver and answers the M0 on channel 2 |
+| `0x2810f9c4` | ipc_rxTask | H | M4 IPC receive task 4 (prio 65): reads the header and calls the channel's handler (channels 0..5) with the dispatch lock held; a message on a channel with no handler stops it for good |
+| `0x281107a8` | usbMsgChannel_task | H | task 12: drains outgoing editor messages (0x28109e24) into bulkUsb_send (IPC channel 3), then runs the completion callbacks; waits while the host does not read 0x81 |
 | `0x281118e8` | clkIn_broadcastTime | H | sends event 9 {time} to every listener of the clock-in registry 0x282c5420 (when both enable bytes set) |
-| `0x2811525c` | app_main (names) | H | boot screen looks up pictures by name: Helix_Splash (0x2811534a), fallback HelixLogo (0x28115bb8), Icon_Firmware (0x28115444) |
+| `0x2811525c` | app_main | H | boot task entry (slot 0, prio 1): start-up steps, panel and partition checks, power-on mode dispatch (0x28115a74), the app; then sleeps 1 s at a time forever; also looks up the boot pictures by name |
 | `0x281567e0` | veneer_mutex_lock | H | veneer to 0x10089149; paired with unlock around store critical sections |
 | `0x281569f8` | veneer_mutex_unlock | H | veneer to 0x10089169 |
 | `0x28156cc8` | veneer_mutex_create | H | ldr.w pc veneer to 0x1008910d; used once per mutex object before lock/unlock |
-| `0x28175a08` | g_listenerMutex | H |  |
-| `0x28178e6c` | g_guiMutex | H |  |
-| `0x28185324` | g_fsFunctionTable | M | per-switch function table (app_280928cc): +4+2*fs u8 type, +5+2*fs u8 arg (preset/snapshot number for 0xd/0xe); setter 0x280b3050(table, fs, type) (only one switch may ... |
+| `0x28175a08` | g_listenerMutex | H | UI listener mutex: taken by ui_postEvent 0x2808b668 (listeners run in the posting task) and by the app task while it runs app_postWork items |
+| `0x28178e6c` | g_guiMutex | H | gui_lock: the widget code's mutex |
+| `0x28185324` | g_fsFunctionTable | H | per-switch function table: +4+2*fs u8 type, +5+2*fs u8 argument (preset / snapshot number for 0xd / 0xe); setter 0x280b3050(table, fs, type) accepts 0xc on any number of switches; getter 0x280b3048 |
+| `0x281b9b3c` | g_tapPeriodMs | H | TAP blink period in ms, read by task 29 0x280dd590 |
+| `0x281b9b40` | g_tapFlashOn | H | u8 TAP flash flag: set by 0x280dd6dc, cleared by 0x280dd73c; task 29 blinks ring 11 while it is set |
 | `0x281db354` | g_eventContainer | H | helix-common hd_container: +8 init flag, +9 started, +0xc dispatch queue, +0x40 allocator |
+| `0x281ee44c` | g_presetMutex | H | recursive mutex at preset manager 0x281e8f58 + 0x54f4, held by load (0x28106e50), save (0x281071ac), delete (0x2810732c) |
 | `0x281fdd99` | g_logEnabled | H | u8 log gate, 1 after log_init |
-| `0x281ffda0` | g_logRing | H | (see the note) |
+| `0x281ffda0` | g_logRing | H | header (0x20 bytes) of the 8 KB log byte ring 0x281fdd9c..0x281ffd9c: positions; ring-full flag 0x281ffd9c, run flag 0x281ffe4c, task id 0x281ffe48 |
 | `0x282006f4` | g_msgTaskManager | H | the only TaskManager; run by task 8; router 0x282002c8 and every MsgStreamPort queue jobs on it |

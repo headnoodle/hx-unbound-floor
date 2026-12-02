@@ -28,8 +28,8 @@ RAM is in [m0_usb.md](m0_usb.md).
   read] At run time the transmit area holds four such frames and receive frames of the same kind sit below it.
   The transmit area's start and end are also held as a pair at `0x10082b10` / `0x10082b14`. Nothing in the buffers
   reaches past `0x1008ba38`. Leave the whole range alone.
-- **The segment-1 tail `0x1008ba38..0x10092000` is free at run time** [verified on a unit]. The repo's modules already
-  run there (FINDINGS 2026-11-15 called it "unproven"). Evidence, 2026-12-01:
+- **The segment-1 tail `0x1008ba38..0x10092000` is free at run time** [verified on a unit] (supersedes FINDINGS
+  2026-11-15, which left it unproven). The repo's modules already run there. Evidence, 2026-12-01:
   - no code or data in any segment holds an address in it (a 4-byte scan of all four segments; the few hits are
     instruction bytes that look like addresses);
   - two 32 MB SDRAM dumps taken on the unit: the only pointer into it is the repo's own info module's command handler;
@@ -39,27 +39,47 @@ RAM is in [m0_usb.md](m0_usb.md).
     5,808 on another (past the modules there), **0 changed** both times.
 - **Free SDRAM** for live tests is `0x29900000..0x2a000000` as FINDINGS says; the repo's tools use parts of it (see
   FINDINGS). `0x29a10000..0x29a20000` was used for module tests on 2026-12-01 without trouble [verified on a unit].
-- **The boot state word `0x282c574c`** [verified offline]: built in the boot `0x2811525c` at `0x28115688`. The boot
-  clears it, then ORs in bits for power-on footswitch combinations. A key is read with `0x2808c034(key)`, which tests
-  bit `key` of the bitmap `0x28175ad0`; the footswitch scan `0x2808b7e0` writes the word `0x28175ad4`, so key
-  `0x20 + k` is footswitch scan index k (which physical switch each index is: open question below):
-  - keys `0x24` + `0x25` give `0x100` (bit 8, the "reset Global Settings" combination);
-  - `0x26` + `0x27` give `0x600` (bits 9, 10);
-  - `0x27` + `0x28` give `0xe00` (bits 9-11);
-  - `0x28` + `0x29` give `0xc0f00` (bits 8-11, 18, 19);
-  - `0x24` + `0x2b` give `0x2000` (bit 13, "clear all");
-  - `0x25` + `0x2b` give `0x20000` (bit 17, requested update mode: the boot tests it at `0x2811576a`, with the word
-    held in a register, before any DSP entry is opened; [update_and_boot.md](update_and_boot.md)). Line 6
-    documents FS 6 + FS 12 as the update-mode combination, which fits key `0x20 + k` being FS k+1 [inferred].
-- **Seen on a unit.** [verified on a unit, 2026-12-01, read-only memory reads] The boot state word read 0 after a normal restart.
+- **The boot state word `0x282c574c`** [verified offline]: built in the boot `0x2811525c` at `0x28115688`. A key is
+  read with `0x2808c034(key)`, which tests bit `key` of the bitmap `0x28175ad0`; the footswitch scan `0x2808b7e0`
+  writes the word `0x28175ad4`, so key `0x20 + k` is footswitch scan index k. [inferred] Index k is FS k+1: Line 6
+  documents FS 6 + FS 12 as the update-mode combination, which is keys `0x25` + `0x2b` below (open question below).
+  The boot clears the word, then, in this order:
+  - **Single keys select a factory program** (next point): `0x20` sets 3, `0x21` sets `0x40`, `0x23` sets `0x11`,
+    and `0x26` without `0x27` (or with all of `0x27..0x2b`) sets 5.
+  - **An empty Globals file 3** (`0x281156ec`) adds `0xf00` and skips the two steps below.
+  - **Reset combinations**, each adding its bits (several add up): `0x24` + `0x25` give `0x100` (bit 8, the "reset
+    Global Settings" combination); `0x26` + `0x27` give `0x600` (bits 9, 10); `0x27` + `0x28` give `0xe00` (bits
+    9-11); `0x28` + `0x29` give `0xc0f00` (bits 8-11, 18, 19); `0x29` + `0x2a` give `0x1000` (bit 12); `0x2a` +
+    `0x2b` give `0x10000` (bit 16); `0x24` + `0x2b` give `0x2000` (bit 13, "clear all"); `0x25` + `0x2b` give
+    `0x20000` (bit 17, requested update mode: the boot tests it at `0x2811576a`, with the word held in a register,
+    before any DSP entry is opened; [update_and_boot.md](update_and_boot.md)).
+  - **The persistent boot request** (read by `0x28110aac`): a pending non-zero request **replaces** the word with
+    `request << 8`, overriding the switches, and is deleted. A pending request of 0 is demo mode: the word becomes
+    `0xf00` on every boot (a factory restore of presets, setlists and IRs plus a Globals reset) and the request
+    stays. Keys `0x22` + `0x26` held toggle demo mode (they write or delete that request) and also set `0xf00`
+    ([storage.md](storage.md)).
 
-  An empty Globals file 3 adds `0xf00`. Then, when the persistent boot flag (the pending boot request read by
-  `0x28110aac`) is set, it **replaces** the word with `flag << 8`, overriding the switches, and the flag is deleted.
-  A firmware install ends with flag 1, so an install's first boot and the footswitch globals reset both have state
-  `0x100`; nothing later tells them apart. The getters `0x28114a20..` test single bits (bit 8 Globals, 9 setlists,
-  10 presets, 11 IRs, 12 rebuild presets, 13 "clear all", 14 load-time measuring (no effect), 16 clear current preset,
-  18 user model defaults, 19 Favorites; [storage.md](storage.md) lists what each wipes). The boot shows a message for
-  each reset value (`0x28114acc`).
+  A firmware install ends with request 1, so an install's first boot and the footswitch globals reset both have
+  state `0x100`; no later code was found that tells them apart. The getters `0x28114a20..` test single bits (bit 8
+  Globals, 9 setlists, 10 presets, 11 IRs, 12 rebuild raw presets, 13 "clear all", 14 load-time measuring (no
+  effect), 16 clear current preset, 18 user model defaults, 19 Favorites; [storage.md](storage.md) lists what each
+  wipes). The boot shows a message for each reset value (`0x28114acc`). **The reset combinations are Line 6's
+  reset functions and erase user data (presets, setlists, IRs and NAM captures, settings): they are described for
+  reference, never as checks. The same holds for demo mode.**
+- **Factory programs at power-on** [verified offline; that the footswitch scan already sees a held switch this early
+  is inferred]. `0x28114c64` turns the word's low bits into a boot mode: bit 1 gives mode 1, bit 2 mode 2, bit 3
+  mode 3, bit 4 mode 4, bit 6 mode 6, bit 15 mode 7, none of them mode 0 (the normal program); the lowest of these bits wins. The
+  boot (`0x28115a74`) then runs that mode's program instead of the normal app. From the switches:
+  - key `0x20` (FS1 by the inferred mapping): mode 1, a factory test program (`0x2807fec4`);
+  - key `0x21` (FS2): mode 6 (`0x2810ef38`);
+  - key `0x23` (FS4): mode 4, the factory final test (`0x2810d388`; its test menu is `0x2810d07c`, ui.md);
+  - key `0x26` (FS7) without `0x27`, or with all of `0x27..0x2b`: mode 2 (`0x28080614`).
+
+  Modes 1 and 2 also force MIDI over USB on (midi.md). **These are Line 6's factory functions: they replace the
+  normal program and may reset or change stored data. Do not hold these switches at power-on, and do not use them
+  as checks.**
+- **Seen on a unit.** [verified on a unit, read-only memory read, 2026-12-01] The boot state word read 0 after a
+  normal restart.
 - **The DSPs' memory is not readable from the ARM** with the repo's peek (SDRAM only). It can be read through the audio
   path instead; see FINDINGS 2026-12-01 ("Reading DSP memory through the audio output").
 
@@ -69,8 +89,10 @@ RAM is in [m0_usb.md](m0_usb.md).
   boot loader (`1fc9:000c`) when its program leaves `BootIntoDfu!` at `0x1001ff00`. The Floor's update mode is run by
   the main program itself (it enumerates as Line 6's own device), and a probe build that left the note before every
   software restart came back normally: the Floor's bootloader ignores it. Only the boot-select pins remain.
-- **What replaces it** [verified on a unit]: the screen mirror's editor command `0x50` (peek / poke / call, every build
-  with `NAM_SCREEN_MIRROR=1`) and `floor/auto/floor_poke.py` (`patch_atomic`, `write_bulk`) load a feature's
+- **What replaces it** [verified on a unit: the bulk write measured in FINDINGS 2026-11-14, the custom model art
+  applied live with `patch_atomic` in FINDINGS 2026-11-15, and the IR/NAM filter and settings framework live tests
+  of 2026-12-01]: the screen mirror's editor command `0x50` (peek / poke / call, every build with
+  `NAM_SCREEN_MIRROR=1`) and `floor/auto/floor_poke.py` (`patch_atomic`, `write_bulk`) load a feature's
   position-independent module into free SDRAM and point its hooks at it, checking the stock bytes first; a restart
   undoes it. FINDINGS' "dev mode only" list are such tests; the IR/NAM filter and the settings framework were proven
   this way before any image was built.
@@ -81,5 +103,6 @@ RAM is in [m0_usb.md](m0_usb.md).
 
 ## Open questions
 
-- Which physical footswitch each scan index is: on the unit, hold one footswitch and read the word `0x28175ad4`
-  (4 bytes); the bit k that is set is that switch's scan index (key `0x20 + k`). Repeat for each switch.
+- Confirm that scan index k is FS k+1: with the unit running normally (not at power-on), hold one footswitch and
+  read the word `0x28175ad4` (4 bytes); the bit k that is set is that switch's scan index (key `0x20 + k`). Repeat
+  for each switch.

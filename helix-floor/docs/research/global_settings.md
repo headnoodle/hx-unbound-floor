@@ -1,7 +1,7 @@
 # Global Settings: store, records, saving, resets, the category grid
 
 How firmware 3.80.0 keeps, shows, saves and resets Global Settings, and how its Global Settings screen is built. The
-repo's settings framework (PR #38, `docs/SETTINGS.md`) is built on these facts; FINDINGS 2026-11-12 has the first
+repo's settings framework (PR #38 in this repository) is built on these facts; FINDINGS 2026-11-12 has the first
 part (`GET_VALUE`, the label tables, the spare IDs).
 
 
@@ -56,27 +56,30 @@ sequenceDiagram
   default 0; [peripherals.md](peripherals.md)). It is not one of the spare IDs, which start at 57.
 - **Some settings' readers** [verified offline]: 0x7F (127) Auto Impedance is 0 "First Block" or 1 "First Enabled"
   (value text `0x28095640`); the automatic input-impedance pass runs only while 0x1E (Guitar In-Z) is 0 (Auto)
-  (dsp_flow.md). 0x41 (65, Tap Tempo Pitch) gates the DSP tempo sub-message 0x10:
-  `0x28125af4` sends it as 1 only when 0x41 reads 1 (Transparent), and sends 0 whatever the setting
+  (dsp_flow.md). 0x41 (65, Tap Tempo Pitch) gates the DSP tempo bracket, sub-message 0x10 (`0x28125af4`): the
+  opening call (value 1) is sent only when 0x41 reads 1 (Transparent); the closing call (value 0) is always sent
   (dsp_messages.md).
 - **Limits** [verified offline]: `0x2814ea2c(record)` fills a record's type, min, max and default and sets the value to
-  the default. It is the only place limits come from: the boot calls it for every record (`0x28151320`, call sites
+  the default. No other source of limits was found: the boot calls it for every record (`0x28151320`, call sites
   `0x2815139a`, `0x281513e2`, `0x2815155e`, `0x2815165e`, `0x28151704`), and "Restore Global Settings" calls it through
   `0x28150efc` (main store) and `0x281512d4` (IDs `0xfa..`). The page draws use a copy (`0x28150be8`).
 - **Loading** [verified offline]: the boot reads Globals file 1 (the main store) with `0x280fa8e8(1)`; the decoder
   `0x280fa79c` writes each record's type and value by position, and takes no lock. After loading the boot *applies*
   every setting (`0x280faa4c` -> `0x28150914`) but does not save anything.
-- **Saving** [verified on a unit]: the setter `0x2814f448` marks the main store dirty (bytes `0x284e80a5` and
-  `0x284e80aa`); a save worker then writes Globals file 1. The boot's settings init clears `0x284e80a0..0x284e80ab`
-  near its end (`0x281514a4`), so anything marked dirty during the boot is forgotten unless marked again after that
-  point. Restarts keep values (tested with the DSP meter's settings and the settings framework).
-- **Resets** [verified on a unit for installs]: an install's first boot (boot state `0x100`, see [memory.md](memory.md))
-  calls `0x280fa758` from the app's task set-up (`0x28093368`), which deletes Globals files 0-2 and 4-7 before the
-  settings are loaded; every Global Setting starts at its default. The power-on footswitch "reset Global Settings" has
-  the same boot state. The menu's "Restore Global Settings" resets the records in RAM through the limits function
+- **Saving** [verified offline]: the setter `0x2814f448` marks the main store dirty (it writes the state bytes
+  `0x284e80a4..0x284e80a6` and `0x284e80aa`); the deferred save then writes Globals file 1 (storage.md). The boot's
+  settings init clears `0x284e80a0..0x284e80ab` near its end (`0x281514a4`), so anything marked dirty during the
+  boot is forgotten unless marked again after that point. [verified on a unit: the DSP meter's settings and the
+  settings framework's live test, FINDINGS 2026-12-01] Restarts keep values, a spare ID's included.
+- **Resets** [verified offline]: an install's first boot (boot state `0x100`, see [memory.md](memory.md)) calls
+  `0x280fa758` from the app's task set-up (`0x28093368`), which deletes Globals files 0-2 and 4-7 before the
+  settings are loaded; every Global Setting starts at its default. [verified on a unit: FINDINGS 2026-12-01,
+  "Settings and resets"] Global Settings were back at their defaults after an install. The power-on footswitch
+  "reset Global Settings" has the same boot state (a reset function that erases the settings, not a check). The menu's "Restore Global Settings" resets the records in RAM through the limits function
   (`0x280c3838`, its restore action) and deletes nothing.
-- **Spare IDs** [verified offline]: 57..63, 74, 118..125, 129..132 have empty labels, no stock reader or writer, and the
-  setter's plain path (FINDINGS 2026-11-12); a value set on one is saved and restored like any other.
+- **Spare IDs** [verified offline]: 57..63, 74, 118..125, 129..132 have empty labels, no stock reader or writer was
+  found for them, and they take the setter's plain path (FINDINGS 2026-11-12); a value set on one is saved and
+  restored like any other.
 - **Editor backup and restore keep the spare IDs** [verified offline]: the editor's Globals backup (command 0x55,
   `0x280f42f0`) sends all 0x89 main records, spare IDs included, and the restore (0x56, `0x280fad4c`) stores each
   `{id: value}` by its id (`0x280fac64`), then applies every main setting again except 34 and 45. A restore must
@@ -94,29 +97,22 @@ sequenceDiagram
   page counts are a u32[6] at `0x280c3e74`. Four functions switch on the category with a six-case jump table each:
   slot -> ID `0x280c2cd8`, knob turn `0x280c3b08`, knob press (reset to default) `0x280c3738`, and the repaint after a
   setting changes `0x280c31f8`; a category past 5 gets empty slots and inert knobs.
-- **The page tables** [verified offline, emulated] (IDs in decimal, pages separated by "|"):
-  - Ins/Outs `0x280c3e2c`, 4 pages: 31, 8, 32, 150, 159, 153 (guitar pad, mic 48 V / gain / low cut, USB input
-    destination / trim) | 0-5 (the 1/4" and XLR outputs, sends / returns 1-4) | 160, 161, 156, 158, 6, 164 (re-amp
-    sources, volume knob, headphones, digital output and its level) | 7 (sample rate) and 5 empty slots;
-  - Preferences `0x280c3e8c`, 2 pages: 73, 65, 27, 103, 104, 128 | 127, 136 and 4 empty slots;
-  - MIDI/Tempo `0x280c3e5c`, 2 pages: 9, 10, 13, 76, 14, 15 | 11, 12, 77, 79, 135 and 1 empty slot;
-  - Footswitches `0x280c3e20`, 1 page: 17, 18, 19, 67, 20, 117;
-  - EXP Pedals `0x280c3e14`, 1 page: 68, 69, 70, 66, 71, 72;
-  - Displays `0x280c3e08`, 1 page: 25, 26, 102, 126 and 2 empty slots.
-
-  So a feature can add settings without a new page in Ins/Outs (5 free slots), Preferences (4), Displays (2) and
-  MIDI/Tempo (1). Ins/Outs also shows IDs from the 0x96.. store (150..164).
+- **The page tables** [verified offline, emulated]: Ins/Outs `0x280c3e2c` (4 pages), Preferences `0x280c3e8c` (2),
+  MIDI/Tempo `0x280c3e5c` (2), Footswitches `0x280c3e20` (1), EXP Pedals `0x280c3e14` (1) and Displays `0x280c3e08`
+  (1). A feature can add settings without a new page in Ins/Outs (5 free slots, all on its last page), Preferences
+  (4), Displays (2) and MIDI/Tempo (1); Footswitches and EXP Pedals are full. Ins/Outs also shows IDs from the 0x96..
+  store (150..164).
 - **Selection look** [verified offline]: a category's grid icon is a dim / lit picture pair (indexes in u32[6] arrays at
   `0x280835e8` / `0x28083600`) and its label turns from `0x666666` to white; there is no frame. The knob panel's icon
   and title come from u32[6] arrays at `0x280c3ea4` (picture indexes) and `0x280c3ebc` (text pointers); the title is set
   by `0x280cd274(text)` (at most 64 bytes) on every page paint.
-- **Unused stock pictures** [inferred]: the "Info" set (grid 690 / 691, 35 x 38; panel 435, 28 x 29) is not referenced by
-  any Global Settings array or other code found: a scan of the main program for these numbers as immediates and as
-  16- and 32-bit table words found no use. The settings framework draws its padlock over them.
+- **Unused stock pictures** [verified offline]: no code reaches the "Info" set (grid 690 / 691, 35 x 38; panel 435,
+  28 x 29). Every picture index in the main program is a literal, a table word or a stored field, never computed;
+  the grid tables `0x280835e8` / `0x28083600` list the other setup pairs but skip 690 / 691; and a scan of every
+  data word and instruction immediate finds these numbers only as unrelated model ids, unreferenced data and two
+  assert line numbers. A seventh "Info" category was left out. The settings framework draws its padlock over them.
 
 ## Open questions
 
-- Whether any screen reaches the Info pictures (690 / 691, 435) through a computed index: the callers of the picture
-  lookup that compute their index would have to be followed one by one.
 - Whether HX Edit's own Globals backup file keeps the spare IDs' values (the firmware sends and restores them): an
   HX Edit backup and restore with a spare ID set.

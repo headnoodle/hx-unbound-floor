@@ -18,7 +18,7 @@ flowchart TD
     pl --> met["meters off 0x2814e028"]
     met --> e5["event 0x0501 load start"]
     e5 --> sp{"Preset Spillover on?"}
-    sp -->|yes| flip["flip the live DSP 0x28093ed0"]
+    sp -->|yes| flip["flip the live DSP<br/>0x28091e94, byte 0x28093ed0"]
     sp -->|no| lk
     flip --> lk["0x28106e50: preset mutex 0x281ee44c,<br/>then dsp_model_lock"]
     lk --> ld["0x28106d8c opens file and raw cache,<br/>loader 0x280fe4e0"]
@@ -53,26 +53,31 @@ flowchart TD
   mutex `0x28175a08`.
 - **MIDI Program Change and CC 72.** [verified offline] The receive path only stores a target (`0x281b87c8` setlist,
   `0x281b87c4` preset), sets the pending flag `0x281b8851` and raises the app signal. The worker `0x280c7a98` (app
-  task 27) loads it. While the busy byte `0x2818a325` is set it skips and the target stays pending; the pending flag
-  is cleared only after the load returns.
+  task 27) loads it. A request that arrives while the busy byte `0x2818a325` is set is dropped by the receive
+  handler (`0x280c7cc8` for PC, `0x280c7d98` for CC 72) before anything is stored. A target stored earlier stays
+  pending while the worker finds the app busy; the pending flag is cleared only after the load returns.
 - **Editor 0x14** (the editor's Requests worker, task 31). [verified offline] Sends its completion first, then loads.
 - **Librarian 0x05 / 0x08.** [verified offline] After writing the file and deleting the slot's raw cache, if no
   0x67 batch is open and the file is the current preset's, it sets a flag and raises an app signal; `0x280eedb8`
   (app task 27) reloads through `0x28104574`.
 - **Other reloads.** [verified offline] Global Settings restore (`0x280c3838`); turning Preset Spillover off (the
   confirm handler `0x280d8594`, case 6, writes setting 128 = 0); a save to another slot (below). `0x28104e50` would
-  reload the last requested pair, but nothing calls it: its address is stored once, at `0x281ee478` by the store
-  set-up (`0x2810525e`), and that word is never read.
+  reload the last requested pair, but no caller was found: its address is stored once, at `0x281ee478` by the store
+  set-up (`0x2810525e`), and no read of that word was found.
 - **Editor 0x15** (task 31), the edit-buffer write: `0x280f364c` collects the blob into the 0x5000-byte buffer
   `0x281e3f58`, then `0x28104584` applies it (section below). The same buffer serves editor 0x55 / 0x56 (Globals),
   without a lock. [verified offline]
 - **Saves.** [verified offline] `preset_saveToSlot 0x28104618(s, p)` and `preset_saveAsNamed 0x28104670(s, p,
-  name)`. Callers: editor 0x45 (`0x28104618`) and 0x46 / 0x47 (`0x28104670`), synchronous in the editor task; the
+  name)`. Callers: editor 0x45 (`0x280f326c`: snapshot capture, `0x28104618`, then the view is re-shown) and 0x46 /
+  0x47 (the same handler: capture, then `0x28104670` with the 17-byte name at +0x18 of the request, no re-show),
+  synchronous in the editor task; the
   save dialog (`0x280cf24e`, `0x280cf798`, and `0x280bb1e4` case 0xb); the footswitch block-picker overlay's key
   listener `0x280bbba4` (holding footswitch 12, key code 0x2B, saves the current slot through `0x28104618` and
   closes the overlay);
   **MIDI CC 74** (`0x280c7d98` case 0x4a): any value saves the live preset to the current slot, in the MIDI receive
-  context, with no busy check. All except `0x280bbba4` and CC 74 first call `0x280dbd18`, which copies the live state
+  task (4 for USB, 22 for DIN) under the MIDI mutex `0x281b8844`, with no busy check. Its lock order is MIDI mutex,
+  preset mutex, then the core lock (per DSP image, the raw write and the IR resync), and it never takes the UI
+  listener mutex. All except `0x280bbba4` and CC 74 first call `0x280dbd18`, which copies the live state
   into the current snapshot; those two save without it.
 - **Slot operations.** [verified offline] Clear `0x28104780` deletes the preset, raw and marketplace files, names the
   slot "New Preset" and posts 0x0b01; it does not reload. Swap `0x281047e0` (librarian 0x07, through `0x28105720`)
@@ -92,9 +97,9 @@ flowchart TD
    (`0x28091eb8`). The home view paints a single path while it is set.
 4. **The load**, `0x28106e50`, inside the load-time profiler (`0x28107970`, stages `0x28107a28`, used by reset
    mode 14; it does not change the load). [verified offline]
-5. **Event 0x0601 (done) or 0x0701 (failed).** [verified offline] 0x0701 is posted only when the Globals write of
-   0x1c / 0x1d fails. A preset that fails to parse or apply still gives 0x0601, because `0x28106d8c` returns 0 on
-   every path.
+5. **Event 0x0601 (done) or 0x0701 (failed).** [verified offline] 0x0701 is posted in two cases: the Globals write
+   of 0x1c / 0x1d fails, or posting the 0x0501 event itself fails (then the load is skipped altogether). A preset
+   that fails to parse or apply still gives 0x0601, because `0x28106d8c` returns 0 on every path.
 
 ### Locks and bookkeeping: 0x28106e50
 
@@ -107,7 +112,8 @@ flowchart TD
   (128 entries of 0x24 bytes) and the order map `0x281ea328` is reset; a read failure is logged and the load goes
   on with the old entries. `0x28106204` maps (s, p) through the order map to the entry {file index, name}.
 - [verified offline] Once the app has started, it writes settings 0x1c and 0x1d through `0x28150914` (source 9)
-  under the Globals mutex `0x281e8f58`: **every preset change is followed by a Globals save.**
+  under the mutex at the start of the preset-manager object `0x281e8f58` (the same object holds the preset mutex at
+  +0x54F4): **every preset change is followed by a Globals save.**
 
 ### The stored file: 0x28106d8c and the loader 0x280fe4e0
 
@@ -119,25 +125,32 @@ flowchart TD
 - **Loader order** (stage numbers from the profiler). [verified offline]
   - 0, no normal file: editor notices off (counter `0x281c3b6c`), bulk begin, defaults (`0x280fe314`), bulk end,
     delete the slot's preset, raw and marketplace files, notices on.
-  - 1, bulk begin: `appDsp_bulkUpdate 0x28125fa4(1)` mutes both roots, corks both send ports, clears both DSPs and
-    opens a DSP-manager batch.
+  - 1, bulk begin: `appDsp_bulkUpdate 0x28125fa4(1)` mutes both roots (each DSP's top model, so its outputs go
+    silent), corks both send ports (holds DSP messages back to send them together), clears both DSPs and opens a
+    DSP-manager batch ([dsp_flow.md](dsp_flow.md)).
   - 2, key 12 (normal file): IRs are remapped by MD5; a missing or bad list is cleared (`0x2813817c`).
   - 3, **DSP 1** (key 1; skipped in Spillover): the raw section, else the normal one, else the legacy parser
     `0x280fd560`; either fallback asks for a rewrite.
   - 4, **DSP 0** (key 0; in Spillover into the live DSP, after opening the tempo bracket `0x28125af4`, which sends
-    sub 0x10 "on" only when setting 0x41 is a bool holding 1, while "off" is always sent), same fallbacks.
+    the DSP message sub 0x10 "on" only when setting 0x41 is a bool holding 1, while "off" is always sent), same
+    fallbacks.
   - When all three parsers fail for a DSP, the loader resets the preset to defaults (`0x280fe314`), ends the bulk
     update and returns the reset's result, 0 (at `0x280fea20`) [verified offline, emulated].
-  - 5, key 5 per-preset settings (`0x280fb6b8`), then always `0x280fc484` (pushes the per-preset setting ids,
-    source 9) and, on success, `0x28124f30`: when setting 30 (Guitar In-Z) is Auto, it takes the first block's
-    impedance per DSP (`0x2811964c`) and sets it when it differs, without the mute bracket during a load.
+  - 5, key 5 per-preset settings (`0x280fb6b8`): it first resets 0x1E Guitar In-Z and 0x86 Guitar Pad to their
+    defaults (source 9), writes every per-preset setting of the section straight into the settings store (no
+    notices), then pushes a few through setting_set with source 8: the Variax settings (when Variax Settings is per
+    preset), ids 0xFA and 0x144 (when 1), **Preset BPM (16) always** (and Global BPM 15 when Tempo Select is
+    Global), the impedance and Guitar Pad. When key 5 is missing or fails, `0x280fc484` runs instead: it resets the
+    85 other per-preset ids (all but 16) to their defaults, then 0x1E and 0x86. On success, `0x28124f30` follows:
+    when setting 30 (Guitar In-Z) is Auto, it takes the first block's impedance per DSP (`0x2811964c`) and sets it
+    when it differs, without the mute bracket during a load.
   - 6, bulk end, unless an EXP position setting (66 / 71 / 72, mirror `0x2818a2e8`) is 2 or a MIDI snapshot is
     pending.
   - 7, key 3 footswitches (`0x280c1704`, `0x280bf50c`); 8, key 4 controllers (`0x280aa838`: entries whose source
     is EXP 1-3 with position setting 2 are flagged at +0x255A..+0x255C, and at the end the current pedal value is
     read and applied through ctrl_apply), then the bulk end for the EXP case; 9, key 2 Command Center
     (`0x280a373c`); 10, key 6 selection (normal file only; `0x281043ec` posts 0x1303; position +-20 in Spillover);
-    11, key 10 snapshots (`0x280dc8e4`).
+    11, key 10 snapshots (`0x280dc8e4`; its rules are in [snapshots.md](snapshots.md)).
   - 12, the pending MIDI snapshot (byte `0x2818f58e`, snapshot model +0x19b2): recall the snapshot in +0x19b3 with
     +0x19b1 cleared, then bulk end, only when no sticky error is set.
 - [verified offline] From step 5 on, a failing section sets a sticky error and every later section gets defaults.
@@ -153,9 +166,13 @@ flowchart TD
   which enforces the cap in record order ([dsp_flow.md](dsp_flow.md)). A preset saved by a build with a raised cap
   loads on stock 3.80.0 as a default preset.
 - **Not on this path.** [verified offline] Meters off (only in `preset_load`), Command Center instant messages
-  (fired later by the 0x0601 event: `0x280a257c` then `0x280a2284`), the MIDI PC send, the edited flag.
+  (fired later by the 0x0601 event: `0x280a257c` then `0x280a2284`), the MIDI PC send, clearing the edited flag.
 - **After 0x0601.** [verified offline] `0x2808ffdc` posts the event on the event bus `0x281db354` through the
-  queue `0x280f7f30` (when no queue node can be had, the event is dropped silently and the post still returns 0).
+  queue `0x280f7f30`. Queue nodes come from the bus's own arena `0x281d5728` (`0x3400` bytes, pool `0x281d571c`): a
+  first-fit free list in 8-byte units that grows from the untouched tail of the arena; a node costs the payload +
+  0x10 + 8 bytes, rounded up to 8. When no free block fits and the tail is used up, the allocator returns no node
+  at once (no wait, no retry, no log), and the event is dropped silently: the post still returns 0. Freed nodes
+  are merged with their neighbours.
   The bus task 30 runs the app's case `0x2809160a`: it clears the busy byte, fixes the selection in Spillover, sends
   the load-done MIDI messages and clears the edited flag; the snapshot listener resumes; the Command Center model
   fires the instants. This runs in task 30, after the loading task has posted the event.
@@ -171,17 +188,18 @@ which holds dsp_model_lock for the whole apply (`0x28106a24` checks the header a
 `0x280fdeb4` applies). Compared with a stored load: no preset mutex, no meters off, no Spillover flip, no files
 touched, the current pair unchanged, key 12 ignored (no IR remap). Order: bulk begin; DSP 1 (key 1), then DSP 0
 (key 0); a failing or missing key 1 clears both DSPs before key 0 is applied, and a failing key 0 clears both again;
-**bulk end right after the paths**; footswitches; controllers; Command Center; key 5; `0x280fc484`; snapshots; key 6
+**bulk end right after the paths**; footswitches; controllers; Command Center; key 5 (`0x280fb6b8`, or
+`0x280fc484` when key 5 is missing or fails); snapshots; key 6
 selection (`0x280fc5fc`, `0x281043ec`); then the favourites links (`0x280b2aa4`) and the completion. Each section
 fails on its own and gets its own defaults. 0x1103 refreshes the selected block and queues a "release all keys"
 message to the USB HID keyboard task (`0x2809c580` -> `0x2809c2cc`), releasing any Command Center hotkey held down;
-it does not fire Command Center instants and does not clear the edited flag.
+it does not fire Command Center instants and does not clear the edited flag (key 5 can set it, below).
 
 ### Saving
 
 - [verified offline] Both save calls run `0x281071ac`: (1) the preset mutex only, not dsp_model_lock; (2) copy the
-  current preset's marketplace attributes to the target (`0x28107904` -> `0x28102ddc`: a 12-byte record of two
-  words and a flag in the marketplace index file, and the file's bit in the index bitmap) and refresh the IR UI;
+  current preset's marketplace attributes to the target (`0x28107904` -> `0x28102ddc`: a 12-byte record in the
+  marketplace index file, and the file's bit in the index bitmap) and refresh the IR UI;
   (3) `0x28106af4` writes the stored file (a marketplace target: delete its user and raw files and write the
   marketplace store; writer `0x280fdb94`, in Spillover `0x280fdc74`); (4) `0x28106c54` writes the raw cache; (5)
   unlock; then event 0x0301 (save done).
@@ -195,6 +213,13 @@ it does not fire Command Center instants and does not clear the edited flag.
 - [verified offline] `0x28104670` then renames the slot in the setlist file (0x0801) and calls `0x281056bc`, which
   takes dsp_model_lock (at `0x281056c6`) and, when (s, p) differs from the last requested pair, calls `preset_load`
   (at `0x281056e8`): "save to another slot" switches to that slot.
+- **The marketplace record** of a file. [verified offline] +0 u32 = the editor's key 0x7D, +4 u32 = key 0x7C (a
+  bool), +8 u16 = the key 0x7B marketplace flag (with the file's bitmap bit). Written by `0x28102ddc` (imports
+  through the validators `0x280f0aac` presets / `0x280f12fc` IRs, and the saves above) and by single-field setters
+  (`0x28102c94` +0, `0x28107630` +4, `0x28102ba0` the flag); read by `0x28102a60`, `0x28102b40` and `0x28102ac0`.
+  For presets the two words are only stored, copied on save and reported (editor 0x12, 0x01 with 0x65, the setlist
+  list entry `0x28104ef0`: +0x18 key 0x7D, +0x1C key 0x7C, +0x20 the flag). For IRs, +4 picks the store in
+  `0x2809b8dc` ([storage.md](storage.md)). What HX Edit means by them is the host's matter.
 
 ### When files are written
 
@@ -209,21 +234,27 @@ it does not fire Command Center instants and does not clear the edited flag.
 ### The "edited" flag
 
 - [verified offline] One byte, `0x2818da89` (home view `0x2818c21c` + 0x186d); nothing persistent. The setter
-  `0x280d5d14(view, v)` also shows or hides the indicator picture (view+0x1820), except while view+0x61 is set or on
+  `0x280d5d14(view, v)` is the only writer found; it refuses 1 while the busy byte is set or the app is not ready
+  (`0x28093000`), and also shows or hides the indicator picture (view+0x1820), except while view+0x61 is set or on
   two other pages. Editor 0x17 reports it as key **0x75** (getter `0x280d5d08`).
 - **Set to 1** [verified offline] by about 45 edit sites through `0x28091ec4(1)`: editor 0x31, 0x32, 0x38, 0x43,
   0x44, 0x5C-0x5F, 0x66 and 0x7B directly; the footswitch, Command Center and snapshot views; the home view handler;
   and the event bus ([helixcore.md](helixcore.md)): core notices of categories 5 and 6 when the current view is not
-  home (byte `0x28185241`), categories 7 and 8 and the split / join moves 0x0704 / 0x0804 always, notices of the
-  per-preset settings, Preset BPM (setting 16) change notices (`0x28091492`, not while the flag `0x2818a32c` is set),
-  and controller- and footswitch-model events. Block edits from the editor arrive this way: 0x28 as 0x0A05, 0x1E
-  through helixCore_setParam as 0x1406. The snapshot event {2, 0x0d} (`0x280915a8`) sets it only when setting 0x87,
-  Snapshot CC Send, is on, after sending CC 69 = the snapshot number on the base channel (`0x280c8c18`). Ignored
-  while the busy byte is set or the app is not ready (`0x28093000`).
+  home (byte `0x28185241`), categories 7 and 8 and the split / join moves 0x0704 / 0x0804 always (`0x280906a0`,
+  `0x2809081a`, `0x28090ee8`); setting notices of the per-preset ids 0x1E, 0x21, 0x2D-0x38, 0x6F-0x74 and 0x86
+  (`0x280912a4`); Preset BPM (setting 16) notices (`0x28091492`, not while the external-clock flag `0x2818a32c` is
+  set); and controller- and footswitch-model events. Block edits from the editor arrive this way: 0x28 as 0x0A05,
+  0x1E through helixCore_setParam as 0x1406. The snapshot event {2, 0x0d} (`0x280915a8`) sets it only when setting
+  0x87, Snapshot CC Send, is on, after sending CC 69 = the snapshot number on the base channel (`0x280c8c18`).
+- **Editor 0x15 sets it.** [verified offline] Key 5's apply always pushes Preset BPM (16) through setting_set with
+  source 8, which posts the setting notice 0x1909 with no test whether the value changed
+  ([helixcore.md](helixcore.md)), and `0x28091492` then marks the preset edited. 0x15 never sets the busy byte, so a
+  0x15 whose blob has a key 5 marks the preset edited even when nothing changed. A second route: the resets of 0x1E
+  and 0x86 at the start of key 5 mark it when the live value differed from the default. Neither happens while MIDI
+  clock drives the tempo (setting_set then only stores the BPM) or while the core is busy or not ready.
 - **Cleared** [verified offline] by event {1, 6} (load done), {1, 3} (save done), boot (`0x28093c66`) and home view
-  init `0x280d7488`. Loading from the editor (0x14) clears it; 0x15 does not. The path apply of 0x15 posts no notice
-  that marks it; the Preset BPM notice from `0x280fc484` is the one route that could. The busy byte is set by
-  {1, 5} and cleared by {1, 6}.
+  init `0x280d7488`. Loading from the editor (0x14) clears it; 0x15 does not. The busy byte is set by {1, 5} and
+  cleared by {1, 6}.
 
 ### No undo in the firmware
 
@@ -236,8 +267,8 @@ clipboard and the per-snapshot block-state backup. HX Edit's undo must therefore
 
 - **(a) Outputs stay muted after a failed load with a pending MIDI snapshot.** [verified offline, emulated; not
   seen on a unit] The MIDI CC handlers (`0x280c87b8` DIN, `0x280c89e8` USB) set `0x2818f58e` when CC 69 arrives on
-  the base channel while a Program Change load is pending (`0x281b8851`); only a snapshot recall (`0x280db1ec`) clears
-  it, and only while snapshot model +0x19b1 is 0. With the byte set at the key-5 check (or the key-4 check when an
+  the base channel while a Program Change load is pending (`0x281b8851`); the only code found that clears it is a
+  snapshot recall (`0x280db1ec`), and only while snapshot model +0x19b1 is 0. With the byte set at the key-5 check (or the key-4 check when an
   EXP position is 2), the bulk end moves to step 12, which runs it only without a sticky error. So if any later
   section (keys 5, 3, 4, 2, 6, 10: a parse or read error) fails, the bulk update opened in step 1 is never closed:
   both root-mute counts (flow+0xA8C, [dsp_flow.md](dsp_flow.md)) stay at 1, so both DSP outputs stay muted through
@@ -280,14 +311,12 @@ clipboard and the per-snapshot block-state backup. HX Edit's undo must therefore
 
 ## Open questions
 
-- Whether `0x280fc484` posts a Preset BPM change notice when the value is unchanged (and so whether editor 0x15 can
-  set the edited flag): settle by reading setting_set's change test for id 16.
 - What HX Edit does on undo, and whether it reloads or reselects after librarian 0x07: a USB capture of HX Edit.
-- The per-snapshot body of snapshot_deserialize `0x280dc8e4` (keys 6-10 and 13 are known): settle by a full read.
-- What the queue's node allocator (called through a function pointer from `0x280f7f30`) does when its pool is
-  empty: settle by following that pointer.
-- The meaning of the two words of the marketplace index record written by `0x28102ddc`: settle by reading its
-  readers.
+- What HX Edit means by the marketplace record's two words (editor keys 0x7C / 0x7D): a USB capture of HX Edit
+  handling a marketplace preset.
+- On a unit, the editor 0x15 rule above: with no MIDI clock, save a preset (byte `0x2818da89` reads 0), let HX Edit
+  write the edit buffer without changing anything, then read 1 byte at `0x2818da89`: 1 confirms it, 0 means
+  something on the path differs from the code reading.
 
 ## Addresses
 
@@ -296,61 +325,71 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | Address | Name | | What |
 |---|---|---|---|
 | `0x2808ffdc` | app_onPresetMgmtEvent | H | handler for all preset-management groups: queues the 20-byte event to the app event queue (selection events 0x13 deduplicated) |
-| `0x28091492` | bus_onPresetBpmChanged | H | Setting 16 change notice: snapshot model callback, edited unless busy or mode flag 0x2818a32c |
+| `0x280912a4` | bus_settingPerPreset | H | bus type 2 ids 0x1E, 0x21, 0x2D-0x38, 0x6F-0x74, 0x86: edited = 1 unless busy, then the generic fan-out |
+| `0x28091492` | bus_settingPresetBpm | H | bus type 2 id 16: snapshot model handler, then edited = 1 unless 0x2818a32c or busy |
 | `0x280915a8` | bus_onSnapshotRecallDone | H | Bus subscriber case {2,0x0d}: Snapshot CC Send (0x87) on -> CC 69 = snapshot on base channel, then edited unless busy |
 | `0x2809160a` | app_presetEventCase | H | app event code, group 1: code 5 sets busy 0x2818a325; code 6 clears busy, Spillover selection fix, MIDI out, clears edited; code 3 (save) clears edited |
 | `0x28091730` | bus_sendPcOnLoad | H | Load done: MIDI PC Send (0x4D) -> CC0 0, CC32 setlist, PC preset; skip if unchanged unless Duplicate PC Send (0x4F) |
 | `0x28091eb8` | app_setSpilloverMirror | H | stores r0 into 0x2818f624; caller confirm_onKey case 6 after setting 128 = 0 |
 | `0x28091ec4` | app_markEdited | H | (v): homeView_setEdited(0x2818c21c, v) unless busy; ~45 edit sites pass 1 |
-| `0x2809308c` | app_mirrorSettings | H | copies settings into RAM mirrors: 128 -> 0x2818f624, 14 -> 0x2818f6a8, 13 -> 0x28188e98, 77 -> 0x28188eb4, 9 -> 0x28188e7c, 76 -> 0x2809ce84, 11 -> 0x28110674, 66/71/72 ... |
-| `0x280933bc` | app_init2 | H | bl 0x28104274 (b.w presetMgmt_init 0x28106000) at 0x280934cc |
+| `0x2809308c` | app_mirrorSettings | H | copies settings into RAM mirrors: 128 -> 0x2818f624, 14 -> 0x2818f6a8, 13 -> 0x28188e98, 77 -> 0x28188eb4, 9 -> 0x28188e7c, 76 -> 0x2809ce84, 11 -> 0x28110674, 66/71/72 -> 0x2818a2e8\[0..2\] |
+| `0x280933bc` | app_init | H | app init: registers the 8 views, 12 layers and 3 overlays and their listeners; calls presetMgmt_init through 0x28104274 at 0x280934cc |
 | `0x28093ed0` | g_spilloverLiveDsp | H | DSP (0/1) the Spillover preset is live on; read by 0x28091e88, flipped by 0x28091e94 from preset_load |
+| `0x2809b8dc` | ir_slotUsed | H | (slot0) -> file present |
 | `0x2809c2cc` | hotkey_task | H | task 21: ring records -> HID reports {modifier byte, usage = table 0x2809c5f0\[key\] = key+3} via 0x281109fc / 0x28110a4c |
 | `0x2809c580` | hotkey_queueRelease | H | queues {1, 0...} (all keys up) |
 | `0x280a2284` | cc_sendOnPresetLoad | H | instants 1-6: timer = wait param x 50 ms (matches the UI) |
-| `0x280a257c` | cc_onPresetEvent | H | Preset-management event handler: event {1,6} -> cc_sendOnPresetLoad; {3,0x11} -> 0x2809c580 (hotkey release, name M) |
+| `0x280a257c` | cc_onPresetEvent | H | preset-management event handler: event {1, 6} -> cc_sendOnPresetLoad; {3, 0x11} -> hotkey release-all 0x2809c580 |
 | `0x280a373c` | cc_loadPreset | H | key 2 loader; unknown key -> -3 |
 | `0x280aa838` | ctrl_loadPreset | H | EXP 1-3 entries with position setting 2 flagged (+0x255A..C), then current pedal re-applied via ctrl_apply |
 | `0x280b2aa4` | favorites_matchAll | H | runs the match for positions 0..31 |
 | `0x280b6850` | fsPerf_presetUp | H | preset index +1 (wrap at 127) in the current setlist, load |
 | `0x280b6c78` | fsPerf_presetDown | H | preset index -1 (wrap to 127), load |
-| `0x280b7a04` | fsPerf_doSwitch | H | (view, fs): commits a pending assignment if armed, then dispatches on the switch function type (table 0x28185324): type-1 index jump at 0x280b7a70 'subs r3,#1; cmp ... |
+| `0x280b7a04` | fsPerf_doSwitch | H | (view, fs): commits a pending assignment if armed, then dispatches on the switch function type (table 0x28185324): type-1 index jump at 0x280b7a70 'subs r3,#1; cmp #0x13; bhi return; ldr pc,\[table 0x280b7a7c + 4*(type-1)\]'; type 2 (stomp) -> 0x280b6320 |
 | `0x280bb1e4` | fsPedalEdit_onKey | H | FS1-6 select parameter (hold: alternate form), FS7 back to overlay 1, FS8/9 page, FS10/11 value -/+ (hold repeats), FS12 exit, hold FS12 save + exit |
 | `0x280bbba4` | fsBlockPick_onKey | H | FS6 press = next page; item press = select block + overlay 2 (+ layer 1); FS12 release = overlay 0; FS12 hold = save preset + overlay 0 |
 | `0x280c1704` | fsStomp_loadPreset | H | key 3 loader: {7 EXP byte, 8 array 13 of node lists, 5 string list}; node-map jump table 0x280c1b3a keys 8..16 (8 = legacy layout shift); others -> -3 |
 | `0x280c3838` | gsInsp_onKey | H | GS inspector class 1: press+release 6/7 page left/right (bounded by g_gsPageCounts), 5 toggles mode +0x44 (factory-reset page) |
-| `0x280c7a98` | midiIO_deferredWork | H | app task: pending PC load; looper cmd; footswitch mode (0x280b78c8 + repaint); CC 81 page step; key ring: 0x2c -> 0x280b909c, others only under overlay 0 (tuner view ... |
-| `0x280c7d98` | midiIO_globalCC_cc74 | H | case 0x4a (CC 74, any value): saves the live preset to the current slot from the MIDI receive context, without the snapshot capture |
-| `0x280c87b8` | midiIO_rxDin | H | identity request F0 7E 7F 06 01 F7 (length 6) -> 17-byte reply on USB out 0x281b8860; drops FE; omni ignores ch 16 while 0x281b8910 |
-| `0x280c89e8` | midiIO_rxUsb | H | USB input callback, the same body as 0x280c87b8 except PC accepted when setting 12 is 2 or 3 and clock events use port 0 |
-| `0x280c8c18` | midiIO_send | H | Send one MIDI message struct: PC (type 5) routed by setting 77 MIDI PC Send (1 DIN, 2 USB, 3 both, 0 none); every other type goes to USB out 0x281b8860 and DIN out ... |
+| `0x280c7a98` | midiIO_deferredWork | H | app task: pending PC load; looper cmd; footswitch mode (0x280b78c8 + repaint); CC 81 page step; key ring: 0x2c -> 0x280b909c, others only under overlay 0 (tuner view closed first), momentary -> press/release by value, latching -> press+release |
+| `0x280c7cc8` | midiIO_onProgramChange | H | PC on the base channel (omni honours 0x281b8910): setlist = pending CC 32 bank or current (0x281043c0); ignores the current setlist / preset (0x281055c4); dropped while busy (0x28093018); else stores the target and raises the worker |
+| `0x280c7d98` | midiIO_globalCC | H | global CC map (cases 1..0x51): CC 1-3 pedals, 49-59 key ring, 60-67 looper / tap, 68 tuner, 69 snapshot, 71 footswitch mode, 72 preset up/down, 74 save, 75-80 parameters, 81 page step |
+| `0x280c87b8` | midiIn_onMessagePort1 | H | MIDI-in handler posting clock records with port 1 (DIN by the setting 13 value names, M); also CC (0x280c8720), PC, identity request |
+| `0x280c89e8` | midiIn_onMessagePort0 | H | same for port 0 (USB, M) |
+| `0x280c8c18` | midiIO_send | H | Send one MIDI message struct: PC (type 5) routed by setting 77 MIDI PC Send (1 DIN, 2 USB, 3 both, 0 none); every other type goes to USB out 0x281b8860 and DIN out 0x281b87cc. Called by the looper ops (CC 60-66 echo), Command Center 0x280a25c4 and others |
 | `0x280d0c40` | setlistView_onTick | H | counts +0x6d down and loads (+0x58, +0x59) |
 | `0x280d0f8c` | setlistView_onKey | H | keys 0xb/0x12/0x13: loads (setlist +0x58, preset 0) |
 | `0x280d56b8` | homeView_onTick | H | sfv-tk: counts +0x19a1 down and loads the pending preset with 0x28104484 |
 | `0x280d5d08` | homeView_getEdited | H | returns view+0x186d (editor 0x17 key 0x75) |
 | `0x280d5d14` | homeView_setEdited | H | (view, on) byte +0x186d; shows picture 0x18b (+0x1820) after the preset name unless layer 11/12 is up |
 | `0x280d7488` | homeView_init | H | builds title labels, title icons, link icons, move icon and both paths' widgets (0x280d4400); +4 = change callback 0x280d6065 |
-| `0x280d8594` | confirm_onKey | H | layer 9: knob 6 performs kind +0x1c: 0 copy snapshot + select, 1 swap + select, 2 swap footswitches, 3 toggle setting 117, 4 clear favourites, 5 setting 128 = 1, 6 ... |
-| `0x280db1ec` | snapshot_select | H | select/recall snapshot (model, n<8) -> 0 or -0x2e; reselect toggles back if setting 103; invalid target gets a copy of current without core calls; else per position ... |
+| `0x280d8594` | confirm_onKey | H | layer 9: knob 6 performs kind +0x1c: 0 copy snapshot + select, 1 swap + select, 2 swap footswitches, 3 toggle setting 117, 4 clear favourites, 5 setting 128 = 1, 6 setting 128 = 0 + reload preset; knob 1 cancel |
+| `0x280db1ec` | snapshot_select | H | select / recall snapshot (model, n < 8) -> 0 or -0x2e; per position sets block bypass, parameter entries, tempo (Tempo Select = Per Snapshot) and Command Center entries; own mutex model+4 |
 | `0x280dbd18` | snapshot_captureLive | H | before preset save (editor 0x45-0x47, save view): copy live block on/off, param values, CC states, Preset BPM (if Per Snapshot) and EXP toggle into the current record |
-| `0x280dc8e4` | snapshot_deserialize | H | (model, ptr to key byte 10, len, 0): resets all records (0x280d8efc), parses normal and compact forms; exact round trip with 0x280dc214 in both forms; returns >= 0 on ... |
+| `0x280dc8e4` | snapshot_deserialize | H | (model, ptr to key byte 10, len, 0): resets all records (0x280d8efc), parses normal and compact forms; exact round trip with 0x280dc214 in both forms; returns >= 0 on success |
 | `0x280e9f08` | editorNotice_suppress | H | (1/0) counter 0x281c3b6c; editor_postNotice 0x280ea058 drops notices while it is non-zero |
 | `0x280eedb8` | lib_deferredReload | H | app signal callback: if the import flag is set, reloads via 0x28104574 |
-| `0x280f326c` | edcmd45_savePreset | M | also 0x46/0x47 (save with name) |
+| `0x280f0aac` | libval_presetFile | H | validator of 0x05 / 0x08: 0x6b, 0x6c, 0x6d, 0x6e str16 (last), 0x7b, 0x7c, 0x7d; records the marketplace info |
+| `0x280f12fc` | lib_validateIrImport | H | validator of 0x09: 0x70 slot, 0x6d name, 0x71 sum, 0x72 channels 1..2, 0x73 class 1..3, optional 0x7b..0x7d, 0x6e samples (str16, last) |
+| `0x280f326c` | edcmd45_savePreset | H | 0x45: snapshot capture 0x280dbd18, save 0x28104618, re-show the view; 0x46 / 0x47: capture, save with the 17-byte name at request +0x18 through 0x28104670, no re-show |
 | `0x280f364c` | edcmd15_setEditBuffer | H | async: collects the str16 pieces, runs 28104584, then sends the completion; HX Edit waits for the whole rebuild |
-| `0x280f7f30` | appEvent_queue | M | copies an event into a pooled node, links it under the queue mutex, wakes the consumer task when posted from another task; dropped if the pool is empty |
-| `0x280fb6b8` | preset_loadSettings | H | (see the note) |
+| `0x280f7f30` | appEvent_queue | H | (queue, data, len, copyFn): node of len + 0x10 from the bus pool 0x281d571c; no node: the event is dropped and 0 returned; sequence number, link under the queue mutex, wakes the consumer |
+| `0x280fb6b8` | preset_loadSettings | H | key 5 apply: resets 0x1E / 0x86 to defaults, writes every per-preset setting into the store (no notices), then pushes the Variax settings (when per preset), 0xFA / 0x144 (when 1), Preset BPM 16 (always; ... |
 | `0x280fbea0` | preset_readStoredOtherDsp | H | reads the slot's stored key 1 into a 0x16A9 image; when nil / unreadable clears the non-live DSP quietly (0x28137dc0) and saves its empty image instead |
-| `0x280fc484` | presetSettings_push | H | pushes each id of the per-preset settings table through appGlobalParams (source 9), then ids 0x1e and 0x86 |
+| `0x280fc484` | presetSettings_defaults | H | runs when key 5 is missing or fails: resets the 85 per-preset ids other than 16 to their defaults, then 0x1E and 0x86 |
 | `0x280fc5fc` | preset_loadSelection | H | key 6 parser {0x62 selected block, 0x1a byte}; also reads the legacy {4: ...} form |
 | `0x280fdb94` | preset_serialize | H | top fixmap (9 + IR present), key 7, key 0 (DSP0), key 1 (DSP1) via signalFlowPack_28101560, then 0x280fba40; fills table words 0,8,1,2 |
-| `0x280fdc74` | preset_serializeAlt | H | changed: with r3=1 (both callers) key 0 = live DSP image (DSP 0 or 1), key 1 = the image passed in (0x280fbea0) |
+| `0x280fdc74` | preset_serializeAlt | H | with r3 = 1 (both callers): key 0 = the live DSP's image (DSP 0 or 1), key 1 = the image passed in (from 0x280fbea0) |
 | `0x280fdeb4` | editBuffer_applySections | H | editor 0x15 apply: bulk begin, key1 then key0 paths, bulk end, FS, controllers, CC, key 5, 0x280fc484, snapshots; each section fails on its own |
 | `0x280fe314` | preset_resetDefaults | H | clears both DSPs (Spillover: the live one), selection 1 (or 0x15), settings push, FS/controller/CC/snapshot defaults, default I/O |
 | `0x280fe4e0` | presetFile_applyStored | H | a DSP section that fails in all three parsers -> 0x280fe314 (defaults), bulk end, returns 0x280fe314's result (0 on success), not the error (disasm 0x280fea20) |
+| `0x28102a60` | market_getWord0 | H | (store, file): record +0 (editor key 0x7D) |
+| `0x28102ac0` | market_getFlag | H | (store, file): flag +8 (bitmap when loaded) |
+| `0x28102b40` | market_getWord4 | H | (store, file): record +4 (editor key 0x7C) |
+| `0x28102ba0` | market_setFlag | H | sets the flag only, record + bitmap bit |
+| `0x28102c94` | market_setWord0 | H | sets +0 only and rewrites the 12-byte record |
 | `0x28102ddc` | mpIndex_setEntry | H | (index, file, flag, b, c): 12-byte record write + per-file bitmap bit (flag != 0) |
 | `0x281043ec` | select_block | H | (pos, row): stores the selection and posts preset-manager message {3, 0x13, new pos, old pos, row, old row} |
-| `0x28104484` | preset_load | H | (setlist, preset): meters off, event 0x0501, Spillover flips the live DSP, profiler, 0x28106e50, event 0x0601 or 0x0701 (0x0701 only when the Globals write of 0x1c/0x1d ... |
+| `0x28104484` | preset_load | H | (setlist, preset): meters off, event 0x0501 (if that post fails: 0x0701 and no load), Spillover flip, 0x28106e50, event 0x0601, or 0x0701 when the Globals write fails |
 | `0x28104574` | preset_loadPair | H | load from a {setlist, preset} pair; librarian reload path (0x280eedb8) |
 | `0x28104584` | editBuffer_write | H | editor 0x15 body: events 0x1003 / 0x1103 / 0x1203 around 0x28106acc |
 | `0x28104618` | preset_saveToSlot | H | 0x281071ac then event 0x0301 |
@@ -358,7 +397,8 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x28104780` | preset_clearSlot | H | 0x2810732c (delete preset/raw/marketplace files, name "New Preset") then event 0x0b01; no reload |
 | `0x281047e0` | preset_swapLibrarian | H | librarian 0x07: 0x28105720 swaps two setlist entries and rewrites the setlist file; current pair not moved; event 0x0901 |
 | `0x2810484c` | preset_swapUi | H | setlist view: 0x281057bc swaps entries, rewrites the setlist file and moves the current pair to the target; event 0x0901 |
-| `0x28104e50` | preset_reloadRequested | H | Reloads the last requested pair; unreachable: its pointer at 0x281ee478 is never read |
+| `0x28104e50` | preset_reloadRequested | H | reloads the last requested pair; no caller found |
+| `0x28104ef0` | setlist_fillListEntry | H | 0x24-byte list entry: +0x18 = 0x7D word, +0x1C = 0x7C word, +0x20 = marketplace flag |
 | `0x281056bc` | preset_loadIfNew | H | (see the note) |
 | `0x28105720` | setlist_swapEntries | H | under a mutex: swap two order bytes (+0x13d0) of the loaded setlist and rewrite the setlist file (0x28103758) |
 | `0x281057bc` | setlist_swapEntriesFollow | H | as 0x28105720 and sets the current pair to the second slot |
@@ -366,46 +406,48 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x28106204` | setlist_entryFor | H | (s, p) -> 0x24-byte setlist entry {u32 file index, name}; other setlists through a one-setlist cache at +0x3250 (reads flash, no lock) |
 | `0x28106a24` | editBuffer_apply | H | checks "l6-helix", reads the offset table (clamped), 0x280fdeb4, then key 6 selection via 0x280fc5fc + 0x281043ec |
 | `0x28106acc` | editBuffer_applyLocked | H | dsp_model_lock around 0x28106a24 |
-| `0x28106af4` | presetFile_write | H | writes the stored file of a slot (marketplace target: deletes user + raw, writes marketplace store); writer 0x280fdb94, Spillover 0x280fdc74; table rewritten after a ... |
+| `0x28106af4` | presetFile_write | H | writes the stored file of a slot (marketplace target: deletes user + raw, writes marketplace store); writer 0x280fdb94, Spillover 0x280fdc74; table rewritten after a seek back |
 | `0x28106c54` | rawPreset_write | H | writes the raw cache file (writer 0x280fc29c, Spillover 0x280fc398) |
 | `0x28106d8c` | presetFile_loadStored | H | result 0 + no raw cache -> writes raw cache; 1 -> rewrite file + raw; <0 + raw -> delete raw, retry; <0 without raw -> nothing |
-| `0x28106e50` | preset_loadLocked | H | preset mutex 0x281ee44c + dsp_model_lock around 0x28106d8c; in-progress flag S+0x4fc; loads another setlist file when needed; stores current/requested pairs; after boot ... |
+| `0x28106e50` | preset_loadLocked | H | preset mutex 0x281ee44c + dsp_model_lock around 0x28106d8c; in-progress flag S+0x4fc; loads another setlist file when needed; stores current/requested pairs; after boot writes settings 0x1c/0x1d |
 | `0x28106fe8` | rawPresets_rebuildMissing | H | boot: for all 8 x 128 slots with a preset but no raw file, load it (0x28106e50) to build the raw file; roots muted, helixCoreExt_setSub12(1) |
-| `0x281071ac` | preset_saveLocked | H | preset mutex; copy marketplace attributes; ir_uiRefresh; 0x28106af4; 0x28106c54; no dsp_model_lock |
+| `0x281071ac` | preset_saveLocked | H | (lock order) preset mutex 0x281ee44c around market info, file write and raw write (each takes the HelixCore lock inside); no UI post |
+| `0x28107630` | irMarket_setWord4 | H | IR store: sets +4 only |
 | `0x28107904` | presetMarket_setInfo | H | (file, flag, b, c) -> 0x28102ddc stores {u32 c, u32 b, u16 flag} in the marketplace index file + bitmap bit |
 | `0x28107970` | loadProfiler_start | H | starts the preset load-time profiler (16 stage stamps) used by reset mode 14 |
 | `0x28107a28` | loadProfiler_stage | H | (stage): timestamp a profiler stage; no effect on loading |
-| `0x2811964c` | appDspFlow_firstBlockImpedance | H | (appDsp, flow, &idx): first non-empty row in the order pre, upper, lower, post (bound flag bit 2); scans that row only (pre/upper/post up to their sizes, lower 8) ... |
+| `0x2811964c` | appDspFlow_firstBlockImpedance | H | (appDsp, flow, &idx): first non-empty row in the order pre, upper, lower, post (bound flag bit 2); scans that row only (pre/upper/post up to their sizes, lower 8); setting 0x7F 0 First Block = first record, 1 First Enabled = first record with +0x20 bit 0; ... |
 | `0x28124f30` | appDsp_updateAutoImpedanceOnLoad | H | twin of 0x28124e24 without the busy early-out (called after key 5 on preset load); when busy it sets the value without the root mute |
 | `0x28125af4` | appDsp_sendTempoBracket | H | (appDsp, dsp, on): sub 0x10 {int on}; on = 1 is sent only when setting 0x41 reads 1; on = 0 always; under the appDsp lock |
-| `0x28125fa4` | appDsp_bulkUpdate | H | begin's early returns after setHold(1) leave both ports corked, roots muted and sub 0x0F raised; the caller 280fdeb4 ignores begin's result and always runs end, which ... |
+| `0x28125fa4` | appDsp_bulkUpdate | H | begin's early returns after setHold(1) leave both ports corked, roots muted and sub 0x0F raised; the caller 280fdeb4 ignores begin's result and always runs end, which uncorks |
 | `0x28137dc0` | helixCore_clearDspQuiet | H | as 0x28137d30 without the 0x0301 notice; caller 0x280fbea0 (preset write path) |
-| `0x28137fd8` | helixCore_saveDspToPreset | H | (h, dsp, buf, len): same frame (core+0x10 = 3 meanwhile) around 0x281401d8(core, dsp, buf, 3, len), which serialises the DSP's paths into a 0x16a9-byte buffer; no ... |
+| `0x28137fd8` | helixCore_saveDspToPreset | H | (h, dsp, buf, len): same frame (core+0x10 = 3 meanwhile) around 0x281401d8(core, dsp, buf, 3, len), which serialises the DSP's paths into a 0x16a9-byte buffer; no notice; callers preset_serialize 0x280fdb94, 0x280fdc74, 0x280fbea0, 0x280fc29c, 0x280fc398 |
 | `0x2813817c` | core_irRemapReset | H | (h): core+0xc08\[i\] = i for i = 0..0x80; callers irStore_reloadPresetIrRefs, preset_remapIrListByMd5, preset_loadFromFile |
 | `0x2813af5c` | helixCore_getPresetTempo | H | (h, out5): copies core+0x126e (preset tempo, packed {tag, u32}) under the lock; caller preset_serializeRest 0x280fba40 |
 | `0x2814babc` | mlist_refreshForBlock | H | lock + 0x2814b604 |
 | `0x2814e028` | meters_allOff | H | dsp_model_lock + 0x2814da30: unsubscribes the input/output level meters of both DSPs |
-| `0x28150914` | setting_setById | H | (ctx=*(0x282c69b0), id<0x17e, &{u8 tag, u32}, source) -> setting_set 0x2814f448; ids 15/16 need tag 3 (float) and go to both DSPs (sub 0x84) only while mode flag ... |
+| `0x28150914` | setting_setById | H | (ctx=*(0x282c69b0), id<0x17e, &{u8 tag, u32}, source) -> setting_set 0x2814f448; ids 15/16 need tag 3 (float) and go to both DSPs (sub 0x84) only while mode flag 0x2818a32c is 0 or source is 0xe |
 | `0x28171f84` | dspMgr_batchDepth | H | dspMgr batch nesting (0 idle); stays 1 after a missed bulk end |
-| `0x28175a08` | g_listenerMutex | H |  |
-| `0x28185240` | g_currentLayerIndex | H | current layer index byte (switch in 0x2809016c: 1, 5, 6, 8, 9, 11, 12) |
-| `0x28185320` | g_fsHasType0c | H | byte: 1 while some switch holds function type 0xc (getter 0x28093024, setter 0x28093048, only writer 0x280b3050) |
+| `0x28175a08` | g_listenerMutex | H | UI listener mutex: taken by ui_postEvent 0x2808b668 (listeners run in the posting task) and by the app task while it runs app_postWork items |
+| `0x28185241` | g_navViewIndex | H | current navigation view index (0 = home), byte +1 of 0x28185240; tested by the BYPASS-hold Global EQ toggle |
+| `0x28185321` | g_appStarted | H | Byte: 1 once the app has started (after the boot preset load); getter 0x2809300c; gates the preload sweep |
 | `0x2818a2e8` | g_expPositionMirror | H | settings 0x42 / 0x47 / 0x48 (EXP 1-3 position) when int; value 2 moves the load's bulk end after the controllers |
 | `0x2818a325` | g_presetBusy | H | Busy byte (app_isBusy 0x28093018) |
-| `0x2818a32c` | g_midiClockExternal | H | 1 while incoming MIDI clock drives the tempo (set by the clock start / tempo listeners, cleared by stop and clock event kind 1); read by mode_flag_get 0x2809305c, editor ... |
+| `0x2818a32c` | g_midiClockExternal | H | 1 while incoming MIDI clock drives the tempo: set by the start and tempo listeners, cleared by the stop and clock-lost listeners; read by 0x2809305c |
 | `0x2818ac18` | g_lastBankSent | H | Last bank LSB (setlist) sent at load done |
-| `0x2818c21c` | g_homeView | H | home view struct 0x19bc B (layout in findings.txt part 1) |
+| `0x2818c21c` | g_homeView | H | home view data, 0x19bc bytes (layout in ui.md) |
 | `0x2818da89` | g_presetEdited | H | byte: unsaved-changes flag of the live preset (home view +0x186d); not persistent |
-| `0x2818f58e` | g_snapPendingMidi | H | Changed: set by CC 69 handlers 0x280c87b8/0x280c89e8 only while PC pending 0x281b8851; cleared only by 0x280db1ec while +0x19b1 == 0 |
+| `0x2818f58e` | g_snapPendingMidi | H | set by the CC 69 handlers 0x280c87b8 / 0x280c89e8 only while a PC load is pending (0x281b8851); cleared by snapshot_select 0x280db1ec (no other clearing code found) |
 | `0x2818f624` | g_presetSpillover | H | setting 128 Preset Spillover mirror; limits snapshot recall to the live DSP's 20 positions; written by 0x2809308c and 0x28091eb8 (confirm panel kind 6) |
 | `0x281db354` | g_eventContainer | H | helix-common hd_container: +8 init flag, +9 started, +0xc dispatch queue, +0x40 allocator |
 | `0x281e3f58` | g_blob5000 | H | 0x5000 buffer shared by editor 0x15 (edit buffer) and 0x55 / 0x56 (Globals backup), no lock |
+| `0x281e8f58` | g_presetManager | H | preset-manager object: +0 its own mutex, +0x1d0 the setlist entries (0x281e9128), +0x13d0 the order map, +0x54f4 the preset mutex |
 | `0x281e9128` | g_currentSetlistFiles | H | 128 x 0x24 {u32 preset file index, char name\[32\]}; dump shows a permuted mapping |
-| `0x281ee44c` | g_presetMutex | H | recursive mutex S+0x4f4 held by load (0x28106e50), save (0x281071ac), delete (0x2810732c) |
-| `0x281ee454` | g_presetLoading | H | byte S+0x4fc: a stored load is running |
-| `0x281ee458` | g_presetRequested | H | S+0x500/0x504 {setlist, preset} last requested (init 9 / 0x81) |
-| `0x281ee460` | g_presetLoadingPair | H | S+0x508/0x50c pair being loaded (save and raw writer use it while S+0x4fc is set) |
-| `0x281ee468` | g_presetCurrent | H | S+0x510/0x514 current {setlist, preset} |
-| `0x281ee478` | g_presetReloadCb | H | S+0x5520, written once by presets_initStores (0x2810525e), never read |
+| `0x281ee44c` | g_presetMutex | H | recursive mutex at preset manager 0x281e8f58 + 0x54f4, held by load (0x28106e50), save (0x281071ac), delete (0x2810732c) |
+| `0x281ee454` | g_presetLoading | H | byte at preset manager + 0x54fc: a stored load is running |
+| `0x281ee458` | g_presetRequested | H | preset manager + 0x5500 / + 0x5504: {setlist, preset} last requested (init 9 / 0x81) |
+| `0x281ee460` | g_presetLoadingPair | H | preset manager + 0x5508 / + 0x550c: pair being loaded |
+| `0x281ee468` | g_presetCurrent | H | preset manager + 0x5510 / + 0x5514: current {setlist, preset} |
+| `0x281ee478` | g_presetReloadCb | H | preset manager + 0x5520: written once by presets_initStores (0x2810525e); no read found |
 | `0x281ee64c` | g_presetLoadDesc | H | 0x188-byte descriptor of the loader: +0 file index, +0x18 normal file, +0x6c normal present, +0xd0 raw file |
 | `0x284ca254` | flow0_rootMuteCount | H | DSP 0 root-mute nesting on this image (*(*0x282c69b0)+0xA8C); DSP 1 at 0x284d5678; 0 idle |

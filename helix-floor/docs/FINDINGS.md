@@ -1060,7 +1060,7 @@ dumps before and after an import:
   DSP 0 and DSP 1, with the value `{u8 6, pointer}`; the pointer is the global buffer `0x2819323c` holding
   `{n * channels + 3, slot (0-based), n, channels}` and then the samples. A clear is `0xF1` with `{u8 2, slot}`.
 - the sender `0x2809be54(slot)` refuses slots above 127 itself; it is called by the store write `0x2809bf18` (the USB
-  import) and by the boot loop `0x2809c0d0`, which sends all 128 slots at every boot.
+  import) and by the boot loop `0x2809c0d0`, which walks all 128 slots at every boot and rewrites and sends each occupied one.
 - **A capture can be loaded from the PC without an import**: a small stub in free SDRAM, called through command `0x50`,
   sends a staged buffer as slot 1 to both DSPs (both returned 8208); a NAM block on Model 1 then plays it while the
   screen still shows the slot as empty. RAM only: the IR store is untouched.
@@ -1087,7 +1087,7 @@ count, an id), the block plays 16-sample frames instead of audio: two sync value
 the id and a checksum, one byte per sample (value (b + 1) / 512). The PC records the Floor's USB audio (48 kHz) and
 decodes the frames: about 6,000 words a second, external RAM and on-chip RAM in separately checked ranges. Test build
 only (one NAM block per DSP); monitors down, it is full-scale noise. What it showed:
-- a capture sent to slot 128 read back **bit-exact** (all 2,048 words, top-down);
+- a capture sent to User IR 128 (slot index 127) read back **bit-exact** (all 2,048 words, top-down);
 - `0x2EFA02..0x2F4201` (just past the IR slots) is **in use**: 2,048 nine-word records, rewritten between two reads a
   minute apart: the ring of the DSP's deferred-event queue (from the code);
 - `0x2F4202..0x300000` (48,638 words) did not change between reads: a candidate free area, checked only with a light
@@ -1149,9 +1149,11 @@ file 3 holds the setlist names; preset files 1024 / 1025 are empty.
   requests were failing, not that the DSPs were idle. A meter callback that skips a reading instead of waiting for the
   lock would break the cycle ([research/helixcore.md](research/helixcore.md), [research/dsp_core.md](research/dsp_core.md)).
 - **Preset loading** ([research/preset_load_save.md](research/preset_load_save.md)): the firmware keeps no undo (HX
-  Edit's undo resends state). Two stock behaviours to avoid triggering: a MIDI snapshot change pending during a Program
-  Change load, combined with a preset section that fails to load, leaves both DSP outputs muted until a restart; and
-  saving to another slot takes its locks in the opposite order to a load, so the two can deadlock.
+  Edit's undo resends state). Three stock behaviours to avoid triggering: a MIDI snapshot change pending during a Program
+  Change load, combined with a preset section that fails to load, leaves both DSP outputs muted until a restart;
+  saving to another slot takes its locks in the opposite order to a load, so the two can deadlock; and after a librarian
+  swap (0x07) a save to the current slot writes the live preset over the one swapped into that position, unless the
+  host reselects first.
 - **The kernel** ticks every 10 us; scheduling is pre-emptive by priority with no time slicing; locks have no
   time-outs; 37 tasks run and 3 task slots are free ([research/kernel.md](research/kernel.md)).
 - **Fourth offline pass** (most open questions in the notes settled; emulated where marked in the notes):
@@ -1178,7 +1180,9 @@ file 3 holds the setlist names; preset files 1024 / 1025 are empty.
 - `0x22174e..0x2a3c07` (in "not in the table") is not free: it holds the stock appGlobalParams, marketplace,
   boot-request, favourites and model-list stores back to back. The unreferenced range is `0x3b7607..0x400000`
   ([research/storage.md](research/storage.md)).
-- The SRAM tail `0x1008ba38..0x10092000`: "whether the firmware uses it at run time is unproven" is answered (above).
+- The SRAM tails (2026-11-15): `0x1008ba38..0x10092000` is free at run time (above). The second tail,
+  `0x200066c4..0x20010000`, is mostly the M0 core's data, stacks and mailboxes; only `0x20009970..0x2000be00` has no
+  reference in either core's code (static reading, [research/m0_usb.md](research/m0_usb.md)).
 - Heaps d, e, f, g (2026-11-01, "purpose not yet known"): member tables, objects and 6-word records; every heap is
   sized exactly for the worst-case graph, with no slack ([research/dsp_core.md](research/dsp_core.md)).
 - Slot assignment (2026-11-01, "not yet checked"): the record allocator puts amp-type blocks only into records 13..15

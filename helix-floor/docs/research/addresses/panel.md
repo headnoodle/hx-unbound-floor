@@ -11,7 +11,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([panel
 | `0x2807c18c` | uiIspUpdate_run (main) | H | checks the "1234" magic and word sum, then NXP ISP: sync 12000, U 23130, P/E 0 17, W 0x10000200 1024 + C, OK/RESEND per block |
 | `0x280dd6a8` | tap_setBlinkPeriod | H | (word) skipped if same word and ring-on flag 0x281b9b40; else ring 11 code 6 + word |
 | `0x280dd6dc` | tap_ringOn | H | sets 0x281b9b40; ring 11 code 2, colour 0x280ddac0 or 0x280ddabc by 0x2809305c / view +0x1a |
-| `0x280dd73c` | tap_ringOff | H | if 0x281b9b40: ring 11 code 1, clear flag; callers only when the TAP ring flag (view +0xbd) is 0, not per beat |
+| `0x280dd73c` | tap_ringOff | H | if the flash flag 0x281b9b40 is set: ring 11 dark (code 1) and clears the flag; called by the performance-view writers while the TAP ring setting is off |
 | `panel:0x000000e4` | panel_reset | H | copies flash 0x5d7c..0x6774 to 0x10000000 and 0x6774..0x7434 to 0x20000000, zeroes bss, starts the RTOS with the init task |
 | `panel:0x000005b8` | panel_taskCreate | H | (entry, prio, stack, size, arg): creates one of 16 task slots of 0x30 bytes |
 | `panel:0x00000718` | panel_sysTickInit | H | SysTick reload 96*20-1: one RTOS tick per 20 us |
@@ -47,7 +47,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([panel
 | `panel:0x00001850` | event_addListener | H | (class, {handler, ctx}) into a 64-slot list per class |
 | `panel:0x000018b8` | input_init | H | clears listener table, encoder table, touch controller init, first scans, starts tasks 0x1704/0x16f4/0x182c, posts class 3 |
 | `panel:0x0000197e` | evq_append | H | appends an 8-byte event (max 100); merges consecutive class 2 code 7 events by adding values |
-| `panel:0x000019c8` | evq_flush | H | counter 0x10004e78 +10 per tick; flush when > 19 and queued, then 0 (idle input goes out in the same pass) |
+| `panel:0x000019c8` | evq_flush | H | on each class-3 tick: if counter panel:0x10004e78 >= 20 and events are queued, sends each queued event as a type-1 message and sets the counter to 0; else adds 10 (flushes at least three passes apart) |
 | `panel:0x00001a60` | panel_rxTask | H | task: receives messages; type 2 (>=0x4a) strip record, type 3 (>=0xc) LED record; other types ignored; stops forever on a UART error |
 | `panel:0x00001a9a` | panel_ledModeSwitch | H | LED record mode jump table: 1 off, 2 lit (colour), 6 blink synced (state 2 + period), 10 blink free (state 3 + period), 3/4/5/7/8/9 ignored |
 | `panel:0x00001d1c` | panel_appInit | H | uiComm init + READY, input init, LED/strip init, registers queue listeners for classes 1/2 and the flush on class 3, starts receive task 0x1a60 |

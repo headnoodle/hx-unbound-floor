@@ -9,6 +9,9 @@ scribble strips are not drawn with these fonts: their text goes to the panel MCU
 Most facts were checked by running the stock code in an emulator against the stock store, comparing each frame pixel
 for pixel with a model built from the store files alone (no differences).
 
+Terms: a **glyph** is the picture of one character; **tracking** is the fixed number of blank pixels a font adds
+after each glyph; **keyed** is the draw call's last argument: 0 draws each glyph's whole cell, 1 draws only the ink.
+
 ## At a glance
 
 ```mermaid
@@ -97,12 +100,14 @@ flowchart TD
   pixel seek, one row copy from the RAM window per glyph row, and the blit. That is about 2,250 instructions a glyph
   in font 0 ("Hello World": 24,800), 2,960 in font 3, 5,040 in font 4 ("The quick brown fox": 95,800) and 5,760 in
   font 2, plus the 0 to 2 small eMMC reads above. For scale, the 800 x 350 boot splash picture takes about 170,000.
-- **Keyed 0** (the only mode stock uses; label paint is the only stock caller). [verified offline, emulated]
+- **Keyed 0** (the mode stock text uses: label paint `0x2808de84` is the only stock caller of the draw call found,
+  and it passes 0). [verified offline, emulated]
   `0x2808cccc` copies each glyph row into the frame, black included, then ANDs every pixel with the colour packed to
   RGB555 (`0xRRGGBB` becomes `(R >> 3) << 10 | (G >> 3) << 5 | B >> 3`). Result: a black box per glyph cell with the
   ink in the exact colour; the tracking gaps between cells are left as they were.
 - **Keyed 1.** [verified offline, emulated] `0x2808ce7c` reads each row into the scratch line `0x28177ae4` and writes
-  only the non-zero pixels, ANDed with the colour: text over any background, no boxes. Use it for text over pictures.
+  only the non-zero pixels, ANDed with the colour: text over any background, no boxes. No stock text uses it; use it
+  for text over pictures.
 - **White.** [verified offline, emulated] Colour exactly `0xffffff` skips the AND and copies the glyph as stored, so
   fonts 2 and 4 put `0xffff` (bit 15 set) into the frame, as stock white text does.
 - **No blending.** [verified offline] AND is exact for 1-bit glyphs; grey glyph pixels would be ANDed bit by bit,
@@ -167,7 +172,8 @@ flowchart TD
   The emulation put the tables at `0x29900000`, which the repo's RAM picture store also uses: pick an area against
   the repo's other SDRAM users ([memory.md](memory.md)). Text typed on the unit or sent by HX Edit stays ASCII, so
   this helps only strings a feature supplies.
-- **A sixth font.** [verified offline, not built] Graphics init does the five name lookups one after another
+- **A sixth font.** [inferred: the patch sites are verified offline; that these changes are enough is untested]
+  Graphics init does the five name lookups one after another
   (`0x2808b00a..0x2808b048`), each storing a record index into the array `0x2808b11c` (address held in the literal
   `0x2808b0fc`), then its table loop runs from the array to array + 0x14 (`0x2808b04c`). So a sixth font needs:
   - a type 1 font record in Entry 8 (a new record, or an unused picture record turned into one) with its glyph
@@ -185,13 +191,16 @@ flowchart TD
 
 - `0x2808c760` (draw text) and `0x2808c4d0` (measure): what feature code calls.
 - `0x2808afc0` (graphics init): where font tables are loaded; the patch sites for more glyphs are inside it.
-- `0x2808de84` (label paint): the only stock caller of the draw call.
+- `0x2808de84` (label paint): the only stock caller of the draw call found.
 
 ## Open questions
 
 1. Whether the LCD shows `0xffff` (bit 15 set) differently from `0x7fff`. The difference is at most 1/64 of full
    brightness and exists only if the intensity data lines are wired (see Glyph format). The board schematic, or a
    photo of white text in font 4 next to white text in font 3 on a unit, settles it.
+2. Whether the sixth-font recipe is complete. Emulate graphics init and a draw in font 5 with the four changes, or
+   build it for a unit and draw a test string in font 5 from a feature: the text should appear and fonts 0..4 stay
+   as before.
 
 ## Addresses
 
@@ -199,24 +208,24 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 
 | Address | Name | | What |
 |---|---|---|---|
-| `0x2808ae90` | font_glyphExists | H | (see the note) |
+| `0x2808ae90` | font_glyphExists | H | one of the four glyph accessors (table stride 0x604): whether the font has a glyph for that byte |
 | `0x2808aec0` | font_glyphImage | H | (byte, font) -> Entry 9 item index |
 | `0x2808aedc` | font_glyphSize | H | (&{w,h}, byte, font) |
 | `0x2808af00` | font_tracking | H | (font) -> extra px after each glyph (2,2,6,2,5) |
 | `0x2808af14` | gfx_imageOpen | H | thunk of 0x2808b5a4: (index, &stream, &size) |
-| `0x2808afc0` | graphics_init | H | boot: opens Entry 8 (sector 0x130e9) and Entry 9 (0x1327c, two streams), looks up the 5 font names, copies each font's tracking + min(0x80, record word 10) glyph entries ... |
+| `0x2808afc0` | graphics_init | H | boot: opens Entry 8 (sector 0x130e9) and Entry 9 (0x1327c, two streams), looks up the 5 font names, copies each font's tracking + min(0x80, record word 10) glyph entries to 0x2971b950 + 0x604*id |
 | `0x2808b05e` | (patch point) glyph count | H | mov.w r2, #0x80: glyphs loaded per font; 0x100 works with the stride and base changes |
 | `0x2808b072` | (patch point) table stride | H | addw r5, #0x604 in graphics_init; with movw #0x604 in 0x2808ae90/aec0/aedc/af00 and literals 0x2808aebc/aed8/aefc/af10 (base), 0x2808b104 (base+4) |
 | `0x2808b11c` | g_fontRecordIndex | H | 5 words in the code segment: font id -> Entry 8 record (stock 718,719,721,720,722); followed directly by a string (no room); literal 0x2808b0fc |
 | `0x2808b16c` | gfxMeta_findByName | H | name -> record index; reads name pairs {offset, length} 32 at a time, length must be < 0x60 |
 | `0x2808b3b4` | gfxMeta_readFontTable | H | (record, dst, max): requires record word 4 == 1; reads min(max, word 10) x 12 bytes from Entry 8 offset word 11 |
-| `0x2808c4d0` | gfx_measureText | H | (&wh, str, len, font) -> lines: min(strlen,len) bytes; width = sum(w + tracking) - tracking over present glyphs, widest line; height = sum of tallest glyph per line ... |
+| `0x2808c4d0` | gfx_measureText | H | (&wh, str, len, font) -> lines: min(strlen,len) bytes; width = sum(w + tracking) - tracking over present glyphs, widest line; height = sum of tallest glyph per line; each \n or \r ends a line |
 | `0x2808c598` | gfx_measureTextSpread | H | (&wh, str, spread, font, anchor): w = spread + first and/or last glyph width by anchor, h = tallest glyph |
 | `0x2808c6c8` | gfx_drawGlyph | H | one-byte path of gfx_drawText: anchors the glyph itself, opaque or keyed blit |
-| `0x2808c760` | gfx_drawText | H | (fb, str, maxLen, x, y, font, rgb24, anchor, keyed) -> width; maxLen only picks 0/1/more (2+ draws to the NUL); missing glyph advances by tracking only; \r\n or blank ... |
+| `0x2808c760` | gfx_drawText | H | (fb, str, maxLen, x, y, font, rgb24, anchor, keyed) -> width; maxLen only picks 0/1/more (2+ draws to the NUL); missing glyph advances by tracking only; \r\n or blank line makes it read text from address 0 |
 | `0x2808c92c` | gfx_drawTextSpread | H | glyph i at x - dx(spread) + (int)(i*spread/(n-1) + 0.5), each glyph anchored again by its own size; always opaque |
 | `0x2808cab4` | gfx_anchorOffset | H | anchor 0..8: dx 0 / w/2 (1,4,7) / w (2,5,8); dy 0 / h/2 (3,4,5) / h (6,7,8) |
-| `0x2808cccc` | blit_masked | H | opaque blit: reads each clipped row straight into the frame, then ANDs with the RGB555 colour unless colour == 0xffffff; rows read sequentially, so left/right/top ... |
+| `0x2808cccc` | blit_masked | H | opaque blit: reads each clipped row straight into the frame, then ANDs with the RGB555 colour unless colour == 0xffffff; rows read sequentially, so left/right/top clipping shows the wrong pixels |
 | `0x2808ce7c` | gfx_blitImageKeyed | H | keyed blit: row into scratch 0x28177ae4, writes non-zero pixels (ANDed with the colour unless 0xffffff); same sequential-read clipping |
 | `0x2808cfd8` | gfx_fillRect | H | (fb, x, y, w, h, rgb24, anchor) |
 | `0x2808d170` | gfx_clearRect | H | (fb, x, y, w, h, anchor) black |
