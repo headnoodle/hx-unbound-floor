@@ -106,6 +106,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([stora
 | `0x28112af4` | crc32_final | H |  |
 | `0x28112f84` | fletcher32_fromStream | H | 32-bit-word Fletcher; only caller is fwUpdate 0x281136d0 |
 | `0x28113018` | crc32_fromStream | H | (stream, nbytes, out) |
+| `0x281136d0` | fwUpdate_protocol | H | service-3 update protocol: cmds 1 version, 2 begin, 3 info, 4 query partition, 5 select partition + refusal rule, 6 blank header, 7 data chunk (seq + Fletcher), 8 abort ... |
 | `0x28114a20` | resetMode_globals | H | bit 8 of 0x282c574c |
 | `0x28114a30` | resetMode_restoreSetlists | H | bit 9 |
 | `0x28114a40` | resetMode_restorePresets | H | bit 10 |

@@ -208,7 +208,8 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x10011070` | dspMetaSym_init | H | String stream: reads {count, length}; data base = count*12 + 8 |
 | `0x10011118` | dspRes_init | H | Reads Entry 5's 6-word header; checks magic 0x28267e5e (else -14); keeps nblobs, directory offset, Blob 0 offset in 0x281729b4. First call of 0x1000e200. (arm_export ... |
 | `0x100111b4` | dspRes_getBlob | H | Blob i < nblobs: reads {length, offset} words from the directory, seeks the Entry 5 stream to offset*4, returns stream and length |
-| `0x281135f0` | partitionCheck | H | For each entry: sub-header magic 0x56112603 and length != 0; length > size*512 gives status 5 (failure) |
+| `0x281135f0` | partition_size_check | H | boot check of all 16 headers (Entry 1 included): magic, non-zero length, length <= partition size, version word == partition 0's; any failure sets the flag; no CRC, no ... |
+| `0x281141ac` | boot_failure | H | RAM only: error code -> 0x282c5728 (err >= 0 keeps the old one), flag 0x282c5724 = 1, red error label if the display is up; boot continues; nothing persistent |
 | `0x28114cac` | dspMetaSym_open | H | str_off must be a multiple of 512 (else -4, boot failure); opens the string stream at sector 0x890d + str_off/512 with a 32-sector window at 0x2981e5d4. (arm_export ... |
 | `0x2811582c` | boot_openModelStreams | H | Boot site: Entry 4 stream 0x282c5780 with buffer 0x2971dbd4 and 2^11 sectors (whole 1 MiB partition read at once) and Entry 5 stream 0x282c57ec with 0x2981dbd4, 2^2 ... |
 | `0x28116124` | partitionTable | H | 3-word records {sub-header sector, data sector, size in sectors}: E2 0x8006/0x8007/0x400, E4 0x890c/0x890d/0x800, E5 0x910f/0x9110/0x7bf8, I/O 0x1cfbc/0x1cfbd/0x20 and ... |

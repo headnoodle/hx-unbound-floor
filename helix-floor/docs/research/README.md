@@ -31,6 +31,7 @@ or data (see [CONTRIBUTING.md](../../../CONTRIBUTING.md)). The dated log of expe
 | [screens.md](screens.md) | the shared 6-knob panel, every view / layer / overlay, the block inspector, the Menu, Bypass Assign, the footswitch edit screen |
 | [kernel.md](kernel.md) | the RTOS: 10 us tick, scheduler, tasks, locks, timers, interrupts, where to run feature code |
 | [m0_usb.md](m0_usb.md) | the M0 core: USB audio / MIDI / editor pipe, the inter-core mailboxes, what a feature can use |
+| [update_and_boot.md](update_and_boot.md) | how an install writes and commits a partition, the boot header check, boot failures, Entry 0 and Entry 1, rules for builds |
 | [addresses/](addresses/) | the full high-confidence address lists per area: an index, not re-checked entry by entry |
 
 ## How to read them

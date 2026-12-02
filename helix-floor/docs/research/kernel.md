@@ -343,7 +343,7 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x2810f778` | ecomUsb_task | M | task 5, prio 5, 0x100 B stack (144 B used): ecomUsb.c worker, sem 0x282c00ec |
 | `0x2810f9c4` | ipc_rxTask | H | M4; reads IPC headers, dispatches channel 0..5 |
 | `0x281107a8` | usbMsgChannel_task | M | task 12, prio 64: usbMsgChannel.c, sem 0x282c586c |
-| `0x2811525c` | boot_task | H | task 0, prio 1, 8 KB SRAM stack (4.6 KB used): the boot, then sleep(1 s) forever |
+| `0x2811525c` | app_main | H | main, run as task 0 (prio 1, 8 KB SRAM stack), argv = 0x1008025c: argv\[1\]\[0\] == 2 -> full SD/MMC init; boot order: panel MCU update, header check 0x28115658 ... |
 | `0x281567e0` | veneer_mutex_lock | H | veneer to 0x10089149; paired with unlock around store critical sections |
 | `0x281569f8` | veneer_mutex_unlock | H | veneer to 0x10089169 |
 | `0x28156cc8` | veneer_mutex_create | H | ldr.w pc veneer to 0x1008910d; used once per mutex object before lock/unlock |

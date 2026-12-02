@@ -277,6 +277,7 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x28114a90` | resetMode_clearCurrentPreset | H | bit 16 ("Clearing current Preset...", 0x10000); called by app_init2 0x280938ee |
 | `0x28114aac` | resetMode_umds | H | bit 18: used only by the UMD store init (0x28126dd4) |
 | `0x28114abc` | resetMode_favorites | H | bit 19: favorites_init rebuilds Favorites on it |
+| `0x28114dac` | fwUpdate_endCb | H | end of install: preset housekeeping 0x28105980 then system_reset(1) (boot request 1) |
 | `0x28115688` | bootReset_decide | H | (see the note) |
 | `0x28126dd4` | modelListModel_init | M | user-default store init (storage area); not re-verified |
 | `0x2814f14c` | globals_saveWorker | H | saves dirty settings stores: +4 (Global EQ) -> 0x280fa730, +5/+10 main store, +6 0x96 store, +9 another |

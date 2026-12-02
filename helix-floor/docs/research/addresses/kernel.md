@@ -75,4 +75,4 @@ Every **high-confidence** address found for this part of firmware 3.80.0 ([kerne
 | `0x281092e8` | taskMgr_schedule | H | PODPlay TaskManager: queue a job {link,link,mgr,fn} once, under PRIMASK, and post the manager sem; ISR-safe |
 | `0x2810be48` | msgLayer_task | H | task 8, prio 60: starts task 9 then runs TaskManager 0x282006f4 forever |
 | `0x2810be78` | msgLayer_tick | H | task 9, prio 30: every 200 ms 0x2810a544(0x28200280, 200) |
-| `0x2811525c` | boot_task | H | task 0, prio 1, 8 KB SRAM stack (4.6 KB used): the boot, then sleep(1 s) forever |
+| `0x2811525c` | app_main | H | main, run as task 0 (prio 1, 8 KB SRAM stack), argv = 0x1008025c: argv\[1\]\[0\] == 2 -> full SD/MMC init; boot order: panel MCU update, header check 0x28115658 ... |

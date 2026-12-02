@@ -199,10 +199,11 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `0x2808e56c` | image_widget_paint | H | image_lookup(widget +4) then blit (tint -1) or blit_masked; w/h from the widget, item length unused |
 | `0x2808e604` | image_setImage | H | Picture widget: resolves record -> widget +4 = item (+0x24), +0x14/+0x18 = w/h; marks dirty |
 | `0x280c3ea4` | g_gsInspectorIcons | H | u32\[6\] {381,477,447,427,418,397}: inspector header icons (paint 0x280c2ee8, 0x280c312c); grid icons come from 0x280c4258's own tables |
-| `0x281135f0` | partitionCheck | H | For each entry: sub-header magic 0x56112603 and length != 0; length > size*512 gives status 5 (failure) |
-| `0x28114dc0` | boot_partition_gate | M | Calls partition_size_check; error -> boot_failure; flag -> sets its output byte (consumer not traced) |
+| `0x281135f0` | partition_size_check | H | boot check of all 16 headers (Entry 1 included): magic, non-zero length, length <= partition size, version word == partition 0's; any failure sets the flag; no CRC, no ... |
+| `0x28114110` | fwUpdate_setup | H | fills the updater state 0x282c56a4: index table, count, begin / end / progress callbacks and args |
+| `0x28114dc0` | boot_partitionCheck | H | sets up the updater state with the index and runs 0x281135f0; flag -> caller calls boot_failure |
 | `0x281160dc` | partition_records | H | 16 x {header sector, data sector, size}; part 8 {0x130e8, 0x130e9, 0x80}, part 9 {0x1327b, 0x1327c, 0x6000} |
-| `0x2811619c` | partition_index | H | 16 x {part, type record (entry type 2/3/6), partition record} |
+| `0x2811619c` | partition_index | H | 16 x {idx, descriptor, record}; descriptor +8 = type (0: 2, 1: 3, others 6); record {header sector, data sector, sectors} |
 | `0x28175938` | gfx_meta_stream | H | Stream object for part 8 (0x1c B); 0x28175970 = Entry 9 table stream, 0x28175954 = pixel stream |
 | `0x2817598c` | gfx_meta_state | H | {stream, base 0, record table, record count, name table, name count, font table, font count} |
 | `0x281759ac` | gfx_res_state | H | {table stream, pixel stream, item count, table offset, data offset, mutex, -, mutex, -} |

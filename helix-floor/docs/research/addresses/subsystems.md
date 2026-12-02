@@ -269,6 +269,7 @@ Every **high-confidence** address found for this part of firmware 3.80.0 (the su
 | `0x28111190` | midiChannel_send | H | Checks the channel is registered, then 0x28110ce0 |
 | `0x281111ac` | midiCh_sendCC | H | (chan, ch, cc, val) builds type-3 message and sends; 0x281111ec (chan, ch, prog) sends Program Change; 0x28111228 (chan, code) MMC (switch not read: M) |
 | `0x28112af8` | crc32_table | H | 1 KB CRC-32 table (reflected poly 0xEDB88320) used by crc32_update 0x28112abc |
+| `0x281130b0` | appImage_check | H | checks a main-program image at its data sector: magic 0x230b0c5e, +0xc == 2, size <= 0x400000, CRC32 of \[0x34:size\] == +8, optional second CRC of a RAM range ... |
 | `0x28118c88` | dspflow_setInputSource | H | (.., path, source<=16) sets an input block source; drives variax mode commands; source 1 Multi, 4 Variax, 5 Variax Magnetics, 13 S/PDIF |
 | `0x28126180` | tuner_onValue | H | tuner subscription callback; uses its own mutex (param), not the model lock |
 | `0x281266ec` | tuner_init | H | Tuner object (0x218 B, at HelixCore core+0x42e0, global 0x282c69b4): finds DSP child 0xfe3, subscribes its output with cb 0x28126180, looks up params ... |

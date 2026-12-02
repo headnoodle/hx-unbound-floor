@@ -13,7 +13,7 @@ Part-by-part notes with address tables: [research/](research/README.md) (2026-12
 
 | Floor entry | Stomp entry | What it is | Notes |
 |---|---|---|---|
-| 0 (type 2) and 1 (type 3) | 0 | Main program, LPC43xx M4 + M0, magic `0x230b0c5e` | Byte-identical copies. Which one the bootloader runs, and whether it compares them, is **unknown**: patch both. |
+| 0 (type 2) and 1 (type 3) | 0 | Main program, LPC43xx M4 + M0, magic `0x230b0c5e` | Byte-identical copies. Which one the bootloader runs, and whether it compares them, is **unknown**: patch both. (2026-12-01: superseded, see the corrections in the 2026-12-01 entry.) |
 | 2 | 2 | SHARC ADSP-21469 LDR boot stream | 0x7bdc0 B (495 KiB). Headroom under the repo's 512 KiB assert: 16,960 B. The real slot looks like ~1 MiB (Entry 2 at eMMC sector 0x8007, Entry 3 at 0x880a), unverified. |
 | 3 | — | Small program for another MCU (`mcu/ui/src/app/app.c`) | Not touched. |
 | 4 | 3 | Model DB (`0x4023245e`) | **863** models (the Stomp has 864; the repo hard-codes 864), 4,244 strings |
@@ -241,7 +241,7 @@ Both need the main program to know a big slot is gone (else a third amp gets a s
    - **Needs: a full Floor SHARC memory map (free PM, DM and DDR2; where User IRs live), then a re-layout of the kernel.** This is the biggest remaining job.
 2. **Hook id:** `nam_host_member` hard-codes member type `0x9c75`, but the hook writes the slot's own id. On the Floor (no `0x9c75`), the host member must use the chosen slot's id (e.g. `0x128`).
 3. **Hook record function addresses** (`0x611e90`, `0x611ef4`, `0x611ddd` on the Stomp): Floor equivalents not found yet. Needs SHARC disassembly. (2026-12-01: superseded, see the corrections in the 2026-12-01 entry.)
-4. **Code changes needed** (patcher parameters): the 863 count, the harness ids, the `0x6001aa` donor, the corrected table bases, `TAB1_END_PTR` (one only), the third Heap 6 word, the single-`dinf` packer, patching Entry 0 and Entry 1 both, and preset ids from the free list.
+4. **Code changes needed** (patcher parameters): the 863 count, the harness ids, the `0x6001aa` donor, the corrected table bases, `TAB1_END_PTR` (one only), the third Heap 6 word, the single-`dinf` packer, patching Entry 0 and Entry 1 both, and preset ids from the free list. (2026-12-01: superseded, see the corrections in the 2026-12-01 entry.)
 5. **Entry 0 space:** add-model fits; add-fx-model and the ir-title cave need a re-budget (relocate once, or use the seg2 copy if proven dead).
 6. **Partition limits** (`E0_MAX`, `E3_MAX`, `E4_MAX`, the bootloader's app and segment caps) are Stomp numbers. Unverified on the Floor.
 
@@ -483,7 +483,7 @@ Full build now: `build/Helix_Floor_v3.80.0_NAM_PERSONAL.hxf` MD5 `a1df32be9110b6
 `build/test0_dfu_probe.hxf` (MD5 `5a9a60447092f2b1d3a80dcd0be4036b`): stock 3.80.0 except Entry 0 (Entry 1 stock). seg0 `0x11870 → 0x118ac` (+60 B: probe code + note at `0x10011870`). Site `0x28114d9c` (update-mode branch of the reset routine; stock `bl 0x28110b60; b 0x28114d8c; nop`) → `ldr.w pc,[pc]; .word 0x10011871`. The probe copies "BootIntoDfu!\0" (16 B) to `0x1001ff00`, sets lr = `0x28114d8d` and jumps to `0x28110b60` with r0 (the flag) unchanged, so the flag is saved and the unit waits and resets exactly as stock. Plain restarts untouched. Emulator test PASS (note written, flag kept, continues to 0x28110b60 returning to 0x28114d8c, stack untouched); checksums ALL OK; partitions fit.
 
 Test: install it like stock; check normal use; then in Line 6 Updater (Floor running normally) start an install of the stock file, which asks the Floor to restart into update mode. `1fc9:000c` in Device Manager = the bootloader honours the note (RAM path open); normal update mode = it doesn't (the Updater then reinstalls stock and the probe is gone). If the Updater doesn't send the restart request, the result is inconclusive.
-- **2026-11-01: test0_dfu_probe.hxf INSTALLED.** Updater reported success; the Floor starts and plays normally, version 3.80. First modified firmware on the unit: the bootloader accepted Entry 0 differing from Entry 1 and seg0 +60 B (which copy runs is not yet known).
+- **2026-11-01: test0_dfu_probe.hxf INSTALLED.** Updater reported success; the Floor starts and plays normally, version 3.80. First modified firmware on the unit: the bootloader accepted Entry 0 differing from Entry 1 and seg0 +60 B (which copy runs is not yet known). (2026-12-01: superseded, see the corrections in the 2026-12-01 entry.)
 - **2026-11-01: probe v1 inconclusive.** Line 6 Updater (Offline, local stock file) installed while the Floor ran normally (USB serial stayed `<serial>`) and restarted once at the end; it never sent the update-mode restart request, so the v1 probe (update-mode branch only) never ran. Floor back to stock, presets intact.
 - **Probe v2** (`build/test0_dfu_probe.hxf`, MD5 `ba8dd56c8a7f8c965e5e95c3979959e6`): site moved to the reset tail `0x28114d8c` (stock `054841f0affe054b`; only internal branches reach it), so every software restart writes the note, then waits 2 s and resets as stock. seg0 +72 B. Emulator test PASS. Trigger: install it, then install stock over it; the Updater's final restart carries the note.
 - **2026-11-01: probe v2 result = NO.** Probe v2 installed (Floor ran normally, 3.80, USB serial `<serial>`). Then Line 6 Updater (Offline, local stock 3.80 file) installed while the Floor ran normally; final restart came back to normal use (screen, 3.80, presets play) and USB showed only `VID_0E41&PID_4248` serial `<serial>`, no `1FC9:000C`. So the Floor's bootloader ignores "BootIntoDfu!" at `0x1001ff00` (assuming that restart went through the patched reset tail, the only software reset path). Run-from-RAM is closed on the Floor without hardware boot pins. Floor is stock 3.80 again, probe gone. Next: staged installs (`test1_seg0_only.hxf` → `test2_slots_only.hxf` → full), never right before the unit is needed.
@@ -1156,6 +1156,12 @@ file 3 holds the setlist names; preset files 1024 / 1025 are empty.
   time-outs; 37 tasks run and 3 task slots are free ([research/kernel.md](research/kernel.md)).
 - **USB** (the M0 core): USB Audio 2.0 at 48 kHz, 8 channels each way, 24-bit; one MIDI port; the editor pipe; a HID
   keyboard; the cores talk through two one-slot mailboxes with one channel free ([research/m0_usb.md](research/m0_usb.md)).
+- **Installs and the two program copies** ([research/update_and_boot.md](research/update_and_boot.md)): an install
+  blanks a partition's 16-byte header first, writes and reads back the data, and writes the header last as the commit;
+  it will not start writing Entry 0 or Entry 1 while that copy is the only good one. Entry 1 is written from the file,
+  never copied from Entry 0. Every boot checks all 16 headers (magic, length, version word); a failure is recorded in
+  RAM only, so nothing tells the bootloader. The bootloader most likely runs Entry 0 whenever it is valid and Entry 1
+  only otherwise [inferred].
 
 **Corrections to earlier entries** (each also marked where it stands):
 - The editor command table entry (the "Bulk write" entry) is `{u8 id; +4 validator; +8 sync handler; +0xC async
@@ -1182,3 +1188,7 @@ file 3 holds the setlist names; preset files 1024 / 1025 are empty.
 - The image store (2026-11-14): the stock widget does read the record (it draws the item at record +0x24); all 1,093
   items are referenced (718 pictures and 375 font glyphs); and the picture reader is not limited to the partition size
   (a boot-time check flags an oversized entry) ([research/pictures.md](research/pictures.md)).
+- Entry 0 and Entry 1 (archive layout, 2026-11-01 "patch both", and "which copy runs is not yet known"): Entry 0 runs
+  in normal use [verified on a unit: the builds change Entry 0 only, Entry 1 is stock, and the unit runs the builds'
+  features], and the main program never compares the copies. Keep Entry 1 stock: it is the fallback copy, and an
+  install writes it from the file ([research/update_and_boot.md](research/update_and_boot.md)).
