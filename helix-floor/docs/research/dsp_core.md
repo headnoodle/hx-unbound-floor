@@ -554,7 +554,7 @@ flowchart TD
 
 ## Open questions
 
-Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#dsp_core) (U-DSP-1..9).
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#dsp_core) (U-DSP-1..10).
 
 ## Addresses
 

@@ -25,7 +25,7 @@ notes keep the facts; [MAP.md](MAP.md) says which questions matter for which kin
 | STO | [storage.md](storage.md) | [U-STO-1..6](#storage) | [4](#storage-inferred) |
 | MSG | [dsp_messages.md](dsp_messages.md) | [U-MSG-1..2](#dsp_messages) | [2](#dsp_messages-inferred) |
 | FLOW | [dsp_flow.md](dsp_flow.md) | [U-FLOW-1..2](#dsp_flow) | [7](#dsp_flow-inferred) |
-| DSP | [dsp_core.md](dsp_core.md) | [U-DSP-1..9](#dsp_core) | [13](#dsp_core-inferred) |
+| DSP | [dsp_core.md](dsp_core.md) | [U-DSP-1..10](#dsp_core) | [13](#dsp_core-inferred) |
 | UI | [ui.md](ui.md) | [U-UI-1..7](#ui) | [9](#ui-inferred) |
 | FS | [footswitches.md](footswitches.md) | [U-FS-1..2](#footswitches) | [1](#footswitches-inferred) |
 | CTL | [controllers.md](controllers.md) | [U-CTL-1](#controllers) | 0 |
@@ -47,7 +47,7 @@ notes keep the facts; [MAP.md](MAP.md) says which questions matter for which kin
 
 ## Summary by check type
 
-### Unit, read-only (17)
+### Unit, read-only (18)
 
 - [U-STO-1](#u-sto-1) What are the extra preset files 1024 and 1025 for?
 - [U-FLOW-1](#u-flow-1) Are records 14 and 15 and the looper record used as the allocator says, and what is a split preset's flow state on a unit?
@@ -55,6 +55,7 @@ notes keep the facts; [MAP.md](MAP.md) says which questions matter for which kin
 - [U-DSP-2](#u-dsp-2) How large is the DSP SDRAM, and is `0x135DF30..0x21FFFFF` free?
 - [U-DSP-3](#u-dsp-3) Does DSP 1, and not DSP 0, read `DM 0xC7360` = 1?
 - [U-DSP-4](#u-dsp-4) Does the sound keep going while the host link is stalled?
+- [U-DSP-10](#u-dsp-10) Is DSP 1's link port 1 wired to DSP 0's link port 0 (a return path for audio)?
 - [U-UI-1](#u-ui-1) Which jack are detect codes 0 and 1?
 - [U-UI-2](#u-ui-2) Do FS1..FS12 give touch codes 0x14..0x1f in order? (same check as U-PNL-1)
 - [U-UI-6](#u-ui-6) Which MIDI clock port is DIN and which USB?
@@ -400,6 +401,23 @@ kernel through these types instead of a new sub-command. **Check:** offline. **N
 sends](dsp_core.md#types-the-arm-never-sends).
 
 The text stays in the note: [dsp_core.md, Types the ARM never sends](dsp_core.md#types-the-arm-never-sends).
+
+#### U-DSP-10
+
+**Is DSP 1's link port 1 wired to DSP 0's link port 0, so audio could go from DSP 1 back to DSP 0?** **Blocks:** any
+feature that runs work on DSP 1 for a block in path 1 (for example a heavy NAM block on path 1 computed on DSP 1).
+**Check:** unit, read-only. **Note:** [dsp_core.md](dsp_core.md).
+
+10. Both DSPs run the same link driver: link port 1 transmits and link port 0 receives, whatever the role
+    [verified offline]. DSP 0 sends one 0x404-word audio frame per block on its link port 1 (64 mono channels of 16
+    samples; DSP 0 uses channels 0..43) and DSP 1 renders from it [verified offline]. On DSP 0 the link port 0 receive
+    is armed, and its receive buffer (`DM 0xC549E`) held a message frame (type 2) in a live read [verified on a unit,
+    read-only]. That DSP 1's link port 1 is the sender, i.e. that the two DSPs form a ring, is [inferred]: nothing else
+    fills that buffer. Stock sends only messages in that direction, never audio, and DSP 0 has no audio receive ring
+    (`DM 0xC508C` = 0), so a stock DSP 0 must never be sent an audio (type 1) frame. Read-only check: on DSP 1, read
+    `DM 0xC7493..0xC7498` (link callbacks, expected `0x177AAC`, `0x177A68`, ...), `DM 0xC508C` and `DM 0xC508E` (expected
+    `0xC4884` and 0) and `DM 0xC4651..0xC4652` (expected own address `0x200`); on DSP 0, read `DM 0xC549E..0xC54AE`
+    twice a moment apart while messages flow (a change confirms traffic arriving).
 
 ### ui
 

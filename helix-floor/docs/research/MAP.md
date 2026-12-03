@@ -163,7 +163,7 @@ apply to every feature and a glossary are at the end.
   past the `0x1000`-word value buffer must be chunked; IR slots stop at 127 on both sides; the DSP's reply write waits
   for ever while its outgoing ring is full and neither side has time-outs, so keep the ARM's DSP receive path free of
   blocking; a new primitive id needs a free record inside the first 202 (nothing can be appended).
-- **Unknowns:** [U-DSP-1](UNKNOWNS.md#u-dsp-1) .. [U-DSP-9](UNKNOWNS.md#u-dsp-9), [U-MSG-1](UNKNOWNS.md#u-msg-1),
+- **Unknowns:** [U-DSP-1](UNKNOWNS.md#u-dsp-1) .. [U-DSP-10](UNKNOWNS.md#u-dsp-10), [U-MSG-1](UNKNOWNS.md#u-msg-1),
   [U-MSG-2](UNKNOWNS.md#u-msg-2), [U-MDB-2](UNKNOWNS.md#u-mdb-2).
 
 ## Models, block placement, DSP cost
