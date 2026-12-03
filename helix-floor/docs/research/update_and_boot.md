@@ -153,8 +153,8 @@ They can reset or overwrite data on the unit. Do not use them, and do not use th
 
 - **How the boot picks one** [verified offline]. Next to the reset combinations, the boot (`0x28115688..0x281156be`
   and `0x28115b2e`) sets low bits of the boot state word `0x282c574c` for four single footswitches held at
-  power-on. Keys are read as in [memory.md](memory.md) (key `0x20 + k` is footswitch scan index k; that index k is
-  FS k+1 is [inferred]). `0x28114c64` turns the bits into a mode, and after the start-up steps (and after the update
+  power-on. Keys are read as in [memory.md](memory.md) (key `0x20 + k` is footswitch scan index k; index k is
+  FS k+1 [verified on a unit]). `0x28114c64` turns the bits into a mode, and after the start-up steps (and after the update
   service has started) the dispatch at `0x28115a74` runs the mode's program instead of the normal app
   (`0x2811431c`); when that program returns, main sleeps for good.
   - key `0x20` (FS1): mode 1, a factory test whose file name is `sq.c` (`0x2807fec4`);

@@ -241,7 +241,7 @@ apply to every feature and a glossary are at the end.
   feature uses another source; the link carries about 12,000 bytes a second; keep each command-5 block within
   `0x100` words; read the receive buffer with the message length; with Remote Off nothing is sent; a cab's knob does
   not move after a remote volume write.
-- **Unknowns:** [U-PER-1](UNKNOWNS.md#u-per-1) .. [U-PER-7](UNKNOWNS.md#u-per-7), [U-DSP-3](UNKNOWNS.md#u-dsp-3),
+- **Unknowns:** [U-PER-1](UNKNOWNS.md#u-per-1), [U-PER-2](UNKNOWNS.md#u-per-2), [U-PER-4](UNKNOWNS.md#u-per-4) .. [U-PER-7](UNKNOWNS.md#u-per-7), [U-DSP-3](UNKNOWNS.md#u-dsp-3),
   [U-DSP-8](UNKNOWNS.md#u-dsp-8), [U-CORE-1](UNKNOWNS.md#u-core-1).
 
 ## Pictures and fonts

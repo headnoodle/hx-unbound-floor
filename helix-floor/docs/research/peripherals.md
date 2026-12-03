@@ -209,6 +209,8 @@ sequenceDiagram
     volume at once, also with the knob fully down; each cab takes its own address. A write is not answered with a
     `0x72` report.
   - The knob does not move, so after a write the knob's position and the volume differ until the knob is turned.
+    Turning it takes control back at once: the cab follows its knob again from the first move [verified on a unit,
+    two 112 Plus].
   - Level (class `02` idx `0e` / `0f`, -60..+6 dB, filled from Flat Level, Level or IR Level by the active Mode) is
     the only loudness the stock Floor sends.
 - **MIDI channel messages on the link.** [verified on a unit] The Powercab ignores them: CC 29 (the manual's LED
@@ -458,7 +460,7 @@ ADSP-2146x register map]
 
 ## Open questions
 
-Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#peripherals) (U-PER-1..7).
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#peripherals) (U-PER-1, 2, 4..7).
 
 ## Addresses
 

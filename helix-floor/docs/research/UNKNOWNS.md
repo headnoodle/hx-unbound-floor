@@ -37,13 +37,13 @@ notes keep the facts; [MAP.md](MAP.md) says which questions matter for which kin
 | FONT | [fonts.md](fonts.md) | [U-FONT-1..2](#fonts) | [2](#fonts-inferred) |
 | PF | [preset_format.md](preset_format.md) | [none](#preset_format) | 0 |
 | MDB | [model_db.md](model_db.md) | [U-MDB-1..3](#model_db) | [3](#model_db-inferred) |
-| PER | [peripherals.md](peripherals.md) | [U-PER-1..7](#peripherals) | [8](#peripherals-inferred) |
+| PER | [peripherals.md](peripherals.md) | [U-PER-1..2, 4..7](#peripherals) | [8](#peripherals-inferred) |
 | CORE | [helixcore.md](helixcore.md) | [U-CORE-1..2](#helixcore) | [3](#helixcore-inferred) |
 | PLS | [preset_load_save.md](preset_load_save.md) | [U-PLS-1..3](#preset_load_save) | 0 |
 | SCR | [screens.md](screens.md) | [U-SCR-1..6](#screens) | [4](#screens-inferred) |
 | KER | [kernel.md](kernel.md) | [U-KER-1..2](#kernel) | [2](#kernel-inferred) |
 | M0 | [m0_usb.md](m0_usb.md) | [U-M0-1..7](#m0_usb) | [6](#m0_usb-inferred) |
-| BOOT | [update_and_boot.md](update_and_boot.md) | [U-BOOT-1..4](#update_and_boot) | [5](#update_and_boot-inferred) |
+| BOOT | [update_and_boot.md](update_and_boot.md) | [U-BOOT-1..4](#update_and_boot) | [4](#update_and_boot-inferred) |
 
 ## Summary by check type
 
@@ -78,7 +78,7 @@ notes keep the facts; [MAP.md](MAP.md) says which questions matter for which kin
 - [U-KER-2](#u-ker-2) What is the tick's real CPU share?
 - [U-M0-6](#u-m0-6) How much CPU does the M0 have to spare?
 
-### Unit, watch or listen (23)
+### Unit, watch or listen (22)
 
 - [U-GS-1](#u-gs-1) Does HX Edit's own Globals backup file keep the spare IDs' values?
 - [U-ED-1](#u-ed-1) What does HX Edit send for split / merge drags, a setlist import, a connect, favourites and user-model defaults, and is the 31-character IR name cut its own?
@@ -94,7 +94,6 @@ notes keep the facts; [MAP.md](MAP.md) says which questions matter for which kin
 - [U-PNL-6](#u-pnl-6) What is the panel MCU's exact part number?
 - [U-FONT-1](#u-font-1) Does the LCD show `0xffff` (bit 15 set) differently from `0x7fff`?
 - [U-PER-2](#u-per-2) How does a Powercab apply its role (does the second of two cabs play only the right channel)?
-- [U-PER-3](#u-per-3) Does turning a Powercab's knob after a remote master-volume write take control back at once?
 - [U-PER-4](#u-per-4) Does a Powercab drop a remotely written master volume at a link change?
 - [U-PER-5](#u-per-5) Why does a Powercab drop off the L6 Link?
 - [U-PER-6](#u-per-6) What does the trailing 0 of a Flat-mode push mean to the cab?
@@ -705,15 +704,6 @@ Link](peripherals.md#powercab-plus-over-l6-link).
    two 112 Plus); whether that cab then plays only the right channel is a listening test, or needs the Powercab
    firmware.
 
-#### U-PER-3
-
-**Does turning a Powercab's knob after a remote master-volume write take control back at once?** **Blocks:** the
-Powercab master-volume feature. **Check:** unit, watch or listen. **Note:** [peripherals.md, Powercab Plus over L6
-Link](peripherals.md#powercab-plus-over-l6-link).
-
-3. Whether turning a Powercab's knob after a remote master-volume write takes control back at once (expected:
-   every knob move sends a report, so the cab follows the knob). A listening test.
-
 #### U-PER-4
 
 **Does a Powercab drop a remotely written master volume at a link change?** **Blocks:** the Powercab master-volume
@@ -1198,8 +1188,6 @@ One line per [inferred] tag in a note's text, grouped by note. The tag and its r
   bootloader's own rule (the bootloader is not in the `.hxf`; U-BOOT-1).
 - [update_and_boot.md, How an install writes a partition](update_and_boot.md#how-an-install-writes-a-partition): the
   select reply's keys 1-3 are reply timeouts in ms (U-BOOT-3).
-- [update_and_boot.md, Factory modes chosen by footswitches at
-  power-on](update_and_boot.md#factory-modes-chosen-by-footswitches-at-power-on): footswitch scan index k is FS k+1.
 - [update_and_boot.md, Which copy runs](update_and_boot.md#which-copy-runs): the likely bootloader rule: Entry 0 when
   valid, otherwise Entry 1 (U-BOOT-1).
 - [update_and_boot.md, For builds and recovery](update_and_boot.md#for-builds-and-recovery): after a failed Entry 0

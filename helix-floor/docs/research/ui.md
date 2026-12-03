@@ -100,8 +100,8 @@ sequenceDiagram
   ticks, knob turns (class 2 codes 2..5, `0x280ddedc`) start it again at 200, the preset knob and the joystick wheel
   (codes 6 / 7) close it at once, and at zero `0x28092cfc` sets app request bit `0x20`, which closes the popup when
   layer 10's node (`0x2818f6a4`) is the current layer and restores the previous layer (node `0x28188dbc`, index
-  `0x28188dc3`) [verified offline]. With the 10 ms tick (below) that is a little over 2 s untouched (open question
-  6 confirms it by eye).
+  `0x28188dc3`) [verified offline]. With the 10 ms tick (below) that is a little over 2 s untouched [verified on a
+  unit: one tap on FS12 opened it, and untouched it closed after about 2 s].
 - **Overlays** drive the footswitch scribble strips and LEDs: 0 performance view, 1 footswitch block picker,
   2 parameter edit. Overlay index 3 is not a node of its own: it means "go back to the previous overlay" (below).
   Each node's paint, handler, data and init, and what each screen does, are in [screens.md](screens.md).

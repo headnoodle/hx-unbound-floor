@@ -77,7 +77,7 @@ RAM is in [m0_usb.md](m0_usb.md).
   is inferred]. `0x28114c64` turns the word's low bits into a boot mode: bit 1 gives mode 1, bit 2 mode 2, bit 3
   mode 3, bit 4 mode 4, bit 6 mode 6, bit 15 mode 7, none of them mode 0 (the normal program); the lowest of these bits wins. The
   boot (`0x28115a74`) then runs that mode's program instead of the normal app. From the switches:
-  - key `0x20` (FS1 by the inferred mapping): mode 1, a factory test program (`0x2807fec4`);
+  - key `0x20` (FS1): mode 1, a factory test program (`0x2807fec4`);
   - key `0x21` (FS2): mode 6 (`0x2810ef38`);
   - key `0x23` (FS4): mode 4, the factory final test (`0x2810d388`; its test menu is `0x2810d07c`, ui.md);
   - key `0x26` (FS7) without `0x27`, or with all of `0x27..0x2b`: mode 2 (`0x28080614`).

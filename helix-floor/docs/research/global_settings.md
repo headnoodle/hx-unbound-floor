@@ -80,7 +80,8 @@ sequenceDiagram
 - **Resets** [verified offline]: an install's first boot (boot state `0x100`, see [memory.md](memory.md)) calls
   `0x280fa758` from the app's task set-up (`0x28093368`), which deletes Globals files 0-2 and 4-7 before the
   settings are loaded; every Global Setting starts at its default. [verified on a unit: FINDINGS 2026-12-01,
-  "Settings and resets"] Global Settings were back at their defaults after an install. The power-on footswitch
+  "Settings and resets"] Global Settings were back at their defaults after an install. The repo's settings framework is the exception: it
+  keeps its own settings (spare IDs) across an install ([storage.md](storage.md)); every stock setting still resets. The power-on footswitch
   "reset Global Settings" has the same boot state (a reset function that erases the settings, not a check). The menu's "Restore Global Settings" resets the records in RAM through the limits function
   (`0x280c3838`, its restore action) and deletes nothing.
 - **Spare IDs** [verified offline]: 57..63, 74, 118..125, 129..132 have empty labels, no stock reader or writer was
