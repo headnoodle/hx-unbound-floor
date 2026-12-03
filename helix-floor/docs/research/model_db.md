@@ -1,5 +1,10 @@
 # Model database (Entry 4) and graph library (Entry 5)
 
+- **Covers:** Entry 4 (model database) and Entry 5 (graph library) layouts, how the ARM reads them, fx slot budgets,
+  counts and headroom, adding a model.
+- **Read when:** adding or changing a DSP model.
+- **Related:** [dsp_core.md](dsp_core.md), [dsp_messages.md](dsp_messages.md), [dsp_flow.md](dsp_flow.md).
+
 The two data entries of firmware 3.80.0 that describe every DSP model: Entry 4, the model database (names, ids,
 parameters, harness groups), and Entry 5, the graph library (the DSP's composite library, Blob 0, plus one graph blob
 per model). This note gives their layouts, how the ARM main program (Entry 0) reads them, the slot budgets in the root
@@ -244,15 +249,7 @@ model that should follow tap tempo uses the tempo-synced parameter-map operation
 
 ## Open questions
 
-1. **Kind bit 0 and the empty positions.** One reading of the member build names kind bit 0 "empty position"; the
-   reading used above has bit 0 = wire (3,145 class-0 records with as many inputs as outputs) and the empty
-   positions as kind 0, class 0. Offline check: read word 4 of root `0x600000`'s member records 28..35 in Blob 0
-   (0 = the reading above; 1 = empty positions carry bit 0, and the wire routine then also serves them until bound).
-2. **The class loader past the format check:** what `sw:0017bb1a`'s relocation pass covers (the model blob's
-   relocation list and extra path pairs); only its initial-value loop is read. A full read of `sw:0017bb1a`.
-3. **What the shared blocks are for** (member word 19): the layout is read; that the paired classes use them as
-   shared feedback and delay memory is inferred from one user (the init of class `0x2715`, `sw:0060d59b`). A read of
-   the other users' init and process routines settles it.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#model_db) (U-MDB-1..3).
 
 ## Addresses
 

@@ -1,5 +1,11 @@
 # Memory: segments, stacks, free RAM, the boot state, running from RAM
 
+- **Covers:** Entry 0's segments and stacks, free RAM (segment-1 tail, SDRAM), the boot state word and the reset
+  combinations, running code from RAM.
+- **Read when:** placing feature code or data in RAM, or working out what a boot or a reset does.
+- **Related:** [kernel.md](kernel.md), [m0_usb.md](m0_usb.md), [storage.md](storage.md),
+  [update_and_boot.md](update_and_boot.md).
+
 The main program (Entry 0) of firmware 3.80.0: where its parts live, which RAM a feature can use, how the boot decides
 on a reset, and what "running a build from RAM" can and can't mean on the Floor. The segment layout itself is in
 [FINDINGS.md](../FINDINGS.md) ("Main program (Entry 0)"); this note adds what was found since. The kernel, the task
@@ -104,4 +110,4 @@ RAM is in [m0_usb.md](m0_usb.md).
 
 ## Open questions
 
-None at present.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#memory) (U-MEM-1).

@@ -1,5 +1,9 @@
 # Picture store
 
+- **Covers:** the picture store (Entries 8 / 9): format, loading and drawing, capacity, adding pictures.
+- **Read when:** adding or replacing pictures, or growing Entry 8 or 9.
+- **Related:** [fonts.md](fonts.md), [storage.md](storage.md), [update_and_boot.md](update_and_boot.md), [ui.md](ui.md).
+
 This note covers the Floor's picture store: Entry 8 (the index) and Entry 9 (the pixels), how the main program loads
 them at boot and draws a picture, how much room is left, and how a feature or a build tool can add pictures. The fonts
 live in the same store; their glyph tables and text drawing are in [fonts.md](fonts.md). It applies to firmware
@@ -205,24 +209,7 @@ flowchart TD
 
 ## Open questions
 
-1. Raising partition 9's size word (`0x28116198`, `0x6000`) to `0x8000` (16 MiB, still inside the pixel window and
-   before partition 6's header `0x1cfbc`). The program supports it [verified offline]: the updater set-up and the boot
-   check are the only users of the size found, and the boot check would pass. Settle with a unit build carrying the
-   raised size and an Entry 9 between 12 and 16 MiB whose last item is drawn: it should boot without the update-mode
-   screen and draw that item. What the bootloader's own updater does with the bigger entry is outside the program
-   (host). Past 16 MiB, each draw of an item beyond the window would re-read a 16 MiB window from the eMMC, so the
-   window would have to move too (it cannot grow in place: the font tables follow it). Partition 8 could grow up to
-   `0x192` sectors (to partition 9's header); no constant in the code points into that range; the same kind of unit
-   build settles it.
-2. What stopped FOCUS11 and FOCUS13 before the main program reached the update-mode screen (host). No main-program
-   step that depends on Entry 9's length was found, so the answer is most likely in the bootloader's checks of the
-   entries. The
-   bootloader is not in the update file ([update_and_boot.md](update_and_boot.md)): a copy of its image settles it;
-   the unit build of open question 1 (raised size word, Entry 9 between 12 and 16 MiB) shows whether those checks
-   follow the partition size.
-3. Whether growing Entry 8's record table in place (Adding pictures) is all a stock widget needs. A unit build that
-   adds a few records after record 722, moves the font tables and shows one new record through `0x2808e604` (for
-   example by repointing a stock call's index) settles it: the picture should draw and the fonts stay intact.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#pictures) (U-PIC-1..3).
 
 ## Addresses
 

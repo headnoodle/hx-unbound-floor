@@ -1,5 +1,11 @@
 # DSP flow: blocks, slots, routing and limits on the ARM
 
+- **Covers:** the ARM's flow layer: fx records and slots, routing state, split and join, block moves, type limits, the
+  9000 cost cap, auto input impedance.
+- **Read when:** placing, moving or replacing blocks, or changing DSP cost and block limits.
+- **Related:** [helixcore.md](helixcore.md), [dsp_messages.md](dsp_messages.md), [model_db.md](model_db.md),
+  [preset_format.md](preset_format.md).
+
 How the Floor's ARM main program (firmware 3.80.0, Entry 0) turns the blocks of a preset into DSP slots, routing and
 messages: the HelixCore and appDsp layers, the per-DSP flow data, the 16 fx records, the routing state and the
 block-move engine, and the rules that decide whether a block fits (type limits and the DSP cost cap). ARM addresses
@@ -361,23 +367,7 @@ every message to the DSPs stubbed).
 
 ## Open questions
 
-1. Records 14 and 15 and the looper record in use, and a split preset's state on a unit (read-only). Select a stock
-   preset with blocks on path 1B, a looper, two amps and a legacy dual cab (type `0x10`) on path 1, so that all three
-   big records are needed. Read SDRAM `0x284c0000`, `0xB8000` bytes, as for the live cross-check, and decode DSP 0's
-   flow (appDsp's first word, appDsp = core+`0x505C`):
-   - state byte flow+`0x001` (expect 1) and the sizes +`0xAB8` / +`0xAC0` / +`0xABC` (pre = the split column);
-   - lower-row entries +`0x9E4` + 4 + i x `0x14`; records 13..15 at +`0x8C54` / +`0x9648` / +`0xA03C` (+`0x24`
-     bit 0 set, +`0x28` the types `0x11`, `0x11`, `0x10` in some order); the looper record +`0xAA30` (+`0x24` bit 0,
-     +`0x28` = `0x16`);
-   - splitToLower +`0x69C` and joinToLower +`0x7F4` (expect 1 / 1); inputSelect.1 +`0x17D` and outputSelect.1
-     +`0x41D` (expect 0 in state 1);
-   - the amp-type list +`0x16848..` and its count +`0x1685C` (expect 2).
-   State 1 with 1 / 1 confirms the routing-state section; the three big records used confirm the allocator; an
-   amp-type block in a record 0..12 would contradict it.
-2. What splitToLower and joinToLower do on the DSP (read from their names). Root parameters reach the graph through
-   the root's parameter map, either as a condition bit that switches members on and off or as a member's own
-   parameter ([dsp_core.md](dsp_core.md)). Which of the two these use, and which members they switch, settles it: a
-   read of the root class's parameter map and member conditions in Entry 2.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#dsp_flow) (U-FLOW-1..2).
 
 ## Addresses
 

@@ -1,5 +1,11 @@
 # Global Settings: store, records, saving, resets, the category grid
 
+- **Covers:** the settings stores and record layout, limits, saving, resets, the spare IDs, the Global Settings grid and
+  page tables.
+- **Read when:** adding a setting, a settings page or a category, or keeping a feature's options.
+- **Related:** [storage.md](storage.md), [editor_protocol.md](editor_protocol.md), [screens.md](screens.md),
+  [peripherals.md](peripherals.md).
+
 How firmware 3.80.0 keeps, shows, saves and resets Global Settings, and how its Global Settings screen is built. The
 repo's settings framework (PR #38 in this repository) is built on these facts; FINDINGS 2026-11-12 has the first
 part (`GET_VALUE`, the label tables, the spare IDs).
@@ -114,5 +120,4 @@ sequenceDiagram
 
 ## Open questions
 
-- Whether HX Edit's own Globals backup file keeps the spare IDs' values (the firmware sends and restores them): an
-  HX Edit backup and restore with a spare ID set.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#global_settings) (U-GS-1).

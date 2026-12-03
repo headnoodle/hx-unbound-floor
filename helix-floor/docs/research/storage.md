@@ -1,5 +1,11 @@
 # Storage (eMMC map, stores, IR files, resets)
 
+- **Covers:** the eMMC map, the fixed-slot stores (rJFS) and their calls, what each store holds, the IR file format,
+  boot resets, the power-cut fault in the repair path.
+- **Read when:** keeping feature data on the eMMC, sizing a build's entries, or touching IRs and resets.
+- **Related:** [memory.md](memory.md), [update_and_boot.md](update_and_boot.md), [pictures.md](pictures.md),
+  [global_settings.md](global_settings.md), [editor_protocol.md](editor_protocol.md).
+
 This note covers how the Floor's main program keeps user data on the eMMC: Entry 0 of firmware 3.80.0. Sectors
 are 512 bytes, and sector numbers are absolute. Code is Thumb, so code addresses here are even; add 1 to call one.
 RAM addresses are given as they are. FINDINGS.md already has the partition table, the "not in the table" ranges,
@@ -283,20 +289,7 @@ flowchart TD
 
 ## Open questions
 
-- What the two extra preset files (1024 and 1025) are for. No stock code computes these indexes, and both read
-  back empty on one unit [verified on a unit: read-only query, FINDINGS 2026-12-01]. Unit check: select each
-  setlist in turn on the unit and read `0x281e9128`, 0x1200 bytes (128 entries of 0x24 bytes); the u32 at +0 of
-  each entry is that slot's file index. A value 0x400 or 0x401 shows a slot using file 1024 or 1025; none in all 8
-  setlists means they are unused spares.
-- Where FOCUS11's write ended: the arithmetic puts the end inside slot 118 (1-based), but the loss reached slot
-  119. The exact end sector of that install's Entry 9 write (a record of the install, not in the firmware) would
-  settle it.
-- Whether an eMMC sector write is atomic on power loss (a slot's first sector holds both headers and copy 0's
-  start): the eMMC's datasheet. The emulation cut only between whole sectors.
-- Whether a future official firmware uses the unused range: only that firmware's store set-up calls can tell.
-- The repair fix, and a store added in the unused range, on real hardware: a scratch store there (write file 3
-  into copy 0, cut the power before close, reopen) would show the stock fault and then the fix without touching
-  user data. This needs a write test, outside read-only checks.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#storage) (U-STO-1..6).
 
 ## Addresses
 

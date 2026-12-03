@@ -1,5 +1,10 @@
 # Front-panel MCU (Entry 3)
 
+- **Covers:** the front-panel MCU (Entry 3): the chip and its image, the UART link, input codes, LED ring modes,
+  scribble-strip records.
+- **Read when:** changing rings or strips, or decoding panel input codes.
+- **Related:** [footswitches.md](footswitches.md), [ui.md](ui.md), [update_and_boot.md](update_and_boot.md).
+
 The Floor's front panel has its own microcontroller. It scans the panel buttons, the touch pads and the encoders,
 lights the 12 footswitch LED rings and draws the 13 scribble strips; the main program only sends it records and
 receives its input events over one UART. Its firmware is Entry 3 of the update file. This note is for a feature
@@ -286,24 +291,7 @@ All on the main-program side; the panel image itself is not a sensible place for
 
 ## Open questions
 
-Before any unit check, read `0x10080530` (4 bytes): `0x03150161` is the panel image this note describes; any other
-value is a different panel image and the panel-side facts need re-checking. [verified on a unit: the unit these
-notes were checked on reads `0x03150161`]
-
-- **Touch codes on the Floor.** Read the main's UART0 receive state `0x100805a0` (0x18 bytes: +0 buffer, +4 size,
-  +0x10 write index, +0x14 read index), then the ring `0x10080330` (0x200 bytes), right after lightly touching one
-  footswitch cap without pressing. Each panel message is 16 bytes: the header {8, 1}, then {class, code, 0, 0, s32
-  value}; the newest ends just before the write index (wrapping at 0x200). FS1..FS12 should give codes 0x14..0x1f,
-  and pressing the preset knob code 18.
-- **LED brightness curve.** How bright each PWM value looks (one pulse of 0..3.97 us per 2.16 ms phase). A scope on
-  a PWM1 output, or a camera on rings whose colour is read from `0x281751c0 + 0xc*ring` (bytes +8..+0xa), settles it.
-- **Blink pass time.** The 0.9 ms per pass is an estimate from the code. Film a ring in mode 6 with word 333 (record
-  byte +1 = 6, word +4 = `0x14d`) and count the flashes: about 3.3 Hz confirms the estimate, 3.0 Hz means a pass of
-  1 ms.
-- **Board wiring.** The reset line and the two handshake pairings above are inferred from code on both sides; the
-  board schematic or a continuity check settles them.
-- **Touch controller part.** Read the chip marking to confirm the AT42QT2120.
-- **Exact part number.** Read the part ID through ISP, or the PCB marking.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#panel) (U-PNL-1..6).
 
 ## Addresses
 

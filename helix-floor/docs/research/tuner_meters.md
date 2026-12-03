@@ -1,5 +1,10 @@
 # Tuner and I/O level meters
 
+- **Covers:** the tuner's note and cents, the I/O level meters, the send and return meters, switching them on and
+  reading them.
+- **Read when:** showing tuner or level readings somewhere else.
+- **Related:** [helixcore.md](helixcore.md), [ui.md](ui.md), [screens.md](screens.md).
+
 How firmware 3.80.0 runs the tuner and the level meters on the ARM side: where the readings live, how they are
 switched on and off, and what a feature can read. Both are fed by DSP outputs the main program subscribes to. All
 addresses are in Entry 0; code is Thumb, so add 1 to call. The DSP load meter (Focus View,
@@ -147,8 +152,7 @@ flowchart LR
 
 ## Open questions
 
-- **The meter unit** (host): the levels look like dBFS ([inferred], above). Settle with Line 6 documentation, or in
-  HX Edit by comparing a known test tone's level with the value read at +0x5c.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#tuner_meters) (U-TUN-1).
 
 ## Addresses
 

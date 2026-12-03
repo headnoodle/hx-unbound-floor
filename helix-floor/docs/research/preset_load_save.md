@@ -1,5 +1,11 @@
 # Preset load and save
 
+- **Covers:** every preset load and save path, their order, locks and file writes, the "edited" flag, three stock
+  issues.
+- **Read when:** loading or saving presets from a feature or a host tool.
+- **Related:** [preset_format.md](preset_format.md), [helixcore.md](helixcore.md), [kernel.md](kernel.md),
+  [editor_protocol.md](editor_protocol.md).
+
 How firmware 3.80.0 loads, applies and saves presets: every entry point and the task it runs in, the order in which
 a stored preset is applied, how the editor's edit-buffer write differs, when the preset file, its raw cache and
 Globals are written, the "edited" flag, and three stock issues a feature or editor should not trigger. All addresses
@@ -313,12 +319,7 @@ clipboard and the per-snapshot block-state backup. HX Edit's undo must therefore
 
 ## Open questions
 
-- What HX Edit does on undo, and whether it reloads or reselects after librarian 0x07: a USB capture of HX Edit.
-- What HX Edit means by the marketplace record's two words (editor keys 0x7C / 0x7D): a USB capture of HX Edit
-  handling a marketplace preset.
-- On a unit, the editor 0x15 rule above: with no MIDI clock, save a preset (byte `0x2818da89` reads 0), let HX Edit
-  write the edit buffer without changing anything, then read 1 byte at `0x2818da89`: 1 confirms it, 0 means
-  something on the path differs from the code reading.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#preset_load_save) (U-PLS-1..3).
 
 ## Addresses
 

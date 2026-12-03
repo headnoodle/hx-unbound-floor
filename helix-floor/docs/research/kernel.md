@@ -1,5 +1,11 @@
 # Kernel: tasks, scheduling, locks, timers, interrupts
 
+- **Covers:** the M4 RTOS: the tick, scheduling, the tasks, locks, timers, interrupts, faults and the log, what is safe
+  from where, the lock order, where to run feature code.
+- **Read when:** deciding where feature code runs and which locks it may take.
+- **Related:** [memory.md](memory.md), [m0_usb.md](m0_usb.md), [helixcore.md](helixcore.md),
+  [editor_protocol.md](editor_protocol.md).
+
 The main program (Entry 0) of firmware 3.80.0 runs on a small RTOS of its own in segment 1 (code
 `0x10088a30..0x10089a38`), with a thin library layer on top (the firmware's file names call it PODPlay: `Mutex.c`,
 `TaskManager.c`, `Thread.h`). This note is for feature authors: the tick, how the scheduler picks a task, the task
@@ -366,13 +372,7 @@ message queues or kernel timers; queues are library code (a ring, a mutex and a 
 
 ## Open questions
 
-1. **How often ticks are lost.** Unit, read-only: read the tick `0x10086200` (8 bytes) and TIMER1's count
-   `0x40085008` (4 bytes) back to back, wait 60 s, read both again. Lost ticks = (TIMER1 difference, modulo 2^32) /
-   10 minus the tick difference. Zero to a few means no loss; a steady shortfall means ticks are lost, at that
-   fraction. Repeat with HX Edit connected and while switching presets.
-2. **The tick's real CPU share.** No read-only measure exists (CYCCNT is stopped, and its sum counts elapsed cycles
-   anyway). A test build with time stamps in the idle task or the context switch would settle it against the
-   modelled 20-24%.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#kernel) (U-KER-1..2).
 
 ## Addresses
 

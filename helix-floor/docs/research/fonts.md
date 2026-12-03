@@ -1,5 +1,10 @@
 # Fonts and text
 
+- **Covers:** the five fonts, the glyph format, measuring and drawing text, the label widgets, adding glyphs or a sixth
+  font.
+- **Read when:** drawing text from a feature or adding characters.
+- **Related:** [pictures.md](pictures.md), [ui.md](ui.md), [screens.md](screens.md).
+
 This note covers how the Floor's main program draws text on the 800 x 480 screen: where the fonts live, the five
 fonts, the glyph format, the measure and draw calls, the label widgets, the rules for drawing text safely from a
 feature, and how to add glyphs or more than 128 of them. It applies to firmware 3.80.0 only. All addresses are in
@@ -195,12 +200,7 @@ flowchart TD
 
 ## Open questions
 
-1. Whether the LCD shows `0xffff` (bit 15 set) differently from `0x7fff`. The difference is at most 1/64 of full
-   brightness and exists only if the intensity data lines are wired (see Glyph format). The board schematic, or a
-   photo of white text in font 4 next to white text in font 3 on a unit, settles it.
-2. Whether the sixth-font recipe is complete. Emulate graphics init and a draw in font 5 with the four changes, or
-   build it for a unit and draw a test string in font 5 from a feature: the text should appear and fonts 0..4 stay
-   as before.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#fonts) (U-FONT-1..2).
 
 ## Addresses
 

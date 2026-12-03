@@ -1,5 +1,11 @@
 # DSP core: code, host messages, rendering, heaps and memory map
 
+- **Covers:** Entry 2 on both SHARCs: message handlers, the host link, threads and the frame loop, rendering and kernel
+  calls, class hooks, the idle word, heaps, the class registry, the SDRAM map.
+- **Read when:** changing DSP code or a kernel, or looking for DSP memory for feature data.
+- **Related:** [dsp_messages.md](dsp_messages.md), [model_db.md](model_db.md), [peripherals.md](peripherals.md),
+  [dsp_flow.md](dsp_flow.md).
+
 The DSP side of the Floor's firmware 3.80.0: the code both SHARCs run (Entry 2), how they take messages from the ARM,
 what each message handler does, how the graph is rendered and how a block's kernel is called, and how DSP memory is
 laid out. Terms: VISA is the SHARC's variable-length instruction encoding and a parcel is one 16-bit unit of it; ISA
@@ -548,36 +554,7 @@ flowchart TD
 
 ## Open questions
 
-1. **Is `0x2F4202..0x2FFFFF` free?** On the unit, read-only, on both DSPs on stock 3.80: read `DM 0x2F4202` for
-   `0xBDFE` words (a) right after a power cycle, (b) with a heavy preset loaded and audio running, (c) again a minute
-   later, and once more after a preset change. Same contents in (b), (c) and after the change = free (power-on
-   contents may be non-zero, that is fine); any words that change = in use: note their addresses.
-2. **SDRAM above `0x135DF30`.** On the unit, read-only: read 16 words at `DM 0x200000` (the registry, known) and 16 at
-   `DM 0x2200000`. Equal = a 128 MB part whose addresses wrap at `0x2200000`: the top is `0x21FFFFF` and
-   `0x135DF30..0x21FFFFF` is a candidate; then read `0x135DF30` and `0x2000000` for `0x100` words each, twice across a
-   preset change (unchanged = unused). Different = a larger part. On the host instead: decode DDR2CTL0's row / column
-   / bank fields with the ADSP-2146x hardware reference, or read the memory chip's part number.
-3. **Confirm which DSP has `DM 0xC7360` = 1.** On the unit, read-only: read `DM 0xC7360` (1 word) on each DSP.
-   Expected: DSP 0 reads 0, DSP 1 reads 1. The other way round = the reading from the ARM's port routing is wrong and
-   the roles under "Which DSP is which" swap. On the DSP that reads 1 also read `DM 0xC736D` and `DM 0xC736E` and
-   compare them with the digital-output format and rate in Global Settings (0 = S/PDIF consumer, 1 = AES
-   professional).
-4. **Does a host-link stall keep the sound going?** On the unit, read-only, during a stall: read `DM 0xC7EA1` twice
-   about a second apart (rising by about 3,000 = blocks are being processed) and `DM 0xC74A2` and `DM 0xC74C4` (both
-   non-zero = the renderer is being called); listening at the same time tells whether it is heard.
-5. **Idle word scale and update rate:** the cost of one spin pass (6 cycles inferred) and the core clock (450 MHz
-   inferred) need the ADSP-2146x programming reference (branch costs, PLL and DDR2 refresh fields) and the board's
-   CLKIN frequency.
-6. **NAM kernel and the `0x822` hooks:** whether the kernel tolerates its init's DM[3] / DM[4] writes, the PM[3..12]
-   reset while bypassed and stale words above DM `0x90` after a model swap (reading says yes): the repo's kernel test
-   (KernelCheck) with those three effects added.
-7. **Node-type teardown (record +6):** which code calls it and when (class reload, slot rebuild); only the hook of
-   types `0x16` / `0x17` (`sw:0061b312`) was read. A read of the callers of the 23 hooks settles it.
-8. **Channel B's user bits:** whether anything writes the second user-bit ring (`DM 0xC738B`, buffer `DM 0x21CD00`)
-   after start-up. One reading has it as a ring with its own writer semaphore (`DM 0xC7390`); another found it filled
-   once at start-up by `sw:0060a1f2` with a fixed 6-word pattern and no later writer. A search for writes through the
-   `DM 0xC738B` descriptor settles it; on the unit, read-only, read `DM 0x21CD00` (6 words) twice across an L6 Link
-   session (unchanged = fixed pattern).
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#dsp_core) (U-DSP-1..9).
 
 ## Addresses
 

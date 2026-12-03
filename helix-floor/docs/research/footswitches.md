@@ -1,5 +1,11 @@
 # Footswitches: assignments, labels, LED rings, scribble strips
 
+- **Covers:** the per-preset footswitch records, functions and modes, the press / touch / hold chain, LED ring and
+  scribble-strip painting, assigning and syncing, power-on combinations.
+- **Read when:** changing what a switch does or shows.
+- **Related:** [panel.md](panel.md), [ui.md](ui.md), [controllers.md](controllers.md), [snapshots.md](snapshots.md),
+  [editor_protocol.md](editor_protocol.md).
+
 How firmware 3.80.0 keeps the current preset's footswitch setup, what happens when a switch is pressed, touched or
 held, how the footswitch modes fill the switches, and how the LED rings and scribble strips are painted. It is
 written for a feature that wants to change what a switch shows or does. All addresses are in Entry 0 (the ARM main
@@ -360,14 +366,7 @@ All calls take `model = 0x281855bc` and `fs` 0..12 unless noted. [verified offli
 
 ## Open questions
 
-- **Ring blink period** (code 6 / 10: nominally word ms, about 0.9 x word ms by the panel firmware's 900 us pass plus
-  the work for 12 rings, [inferred]). Unit check, read-only: assign a looper block to a stomp switch and put the
-  looper into overdub (looper state 3) so `0x280b41cc` blinks its ring. Read 12 bytes at `0x281751c0 + 0xc*fs`:
-  expect +1 = 0x06 and the u32 at +4 = 0x14d (333). Film the ring for 10 s and count the blinks. A period of about
-  300 ms means the 0.9 factor holds; about 333 ms means one pass takes about 1 ms and the period equals the word;
-  anything else gives the factor directly (period / 333).
-- **Which block field is the colour-family id** that `0x280be2b0` passes to `0x2808ad58`. Offline: follow that
-  argument back to the block record or model field it is read from, and list the value per block type.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#footswitches) (U-FS-1..2).
 
 ## Addresses
 

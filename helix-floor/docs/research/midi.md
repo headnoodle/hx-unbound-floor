@@ -1,5 +1,11 @@
 # MIDI in and out
 
+- **Covers:** the MIDI ports and objects, the input path and its settings, the CC map, Program Change, sending, clock
+  in.
+- **Read when:** handling MIDI input or sending MIDI.
+- **Related:** [controllers.md](controllers.md), [snapshots.md](snapshots.md), [m0_usb.md](m0_usb.md),
+  [kernel.md](kernel.md).
+
 How firmware 3.80.0 receives and sends MIDI: the ports, the objects that connect them, the input path and its Global
 Settings, the fixed CC map, Program Change, MIDI clock, and the calls a feature can use to send. All addresses are
 in Entry 0; the main program is in SDRAM (`0x28xxxxxx`) and the kernel drivers in local SRAM (`0x1000xxxx`). Code is
@@ -199,9 +205,7 @@ flowchart TD
 
 ## Open questions
 
-- **Identity reply on a unit.** The code always answers on USB, but a 2026-11-06 automated test saw no reply over
-  USB. Settle from a PC: with HX Edit closed (no editor session), send exactly F0 7E 7F 06 01 F7 over USB and
-  expect the 17-byte reply on USB.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#midi) (U-MIDI-1).
 
 ## Addresses
 

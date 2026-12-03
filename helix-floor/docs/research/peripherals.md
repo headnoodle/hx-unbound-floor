@@ -1,5 +1,11 @@
 # Peripherals: L6 Link, Variax, Global EQ, digital audio I/O, favorites, tempo
 
+- **Covers:** L6 Link (Powercab, DT, product 0x18), the Variax, Global EQ, digital audio I/O, favorites, the tempo
+  inspector.
+- **Read when:** controlling linked amps and cabs or a Variax, or touching Global EQ, the digital output or favorites.
+- **Related:** [global_settings.md](global_settings.md), [dsp_core.md](dsp_core.md), [midi.md](midi.md),
+  [helixcore.md](helixcore.md).
+
 How firmware 3.80.0 drives the devices and side features around the signal chain: Line 6 amps and speakers on the
 L6 Link jack, a Variax guitar on the VDI jack, the Global EQ, the S/PDIF and AES/EBU output, the favorites store and
 the tempo inspector. All of it comes from offline static reads and emulation of Entry 0 (the ARM main program) and
@@ -452,12 +458,7 @@ ADSP-2146x register map]
 
 ## Open questions
 
-1. What L6 product `0x18` is. The firmware never names it; a Line 6 product-id list or such a unit would settle it.
-2. How a Powercab applies its role (host). The Floor's side is above and seen on a unit (role 2 to the second of
-   two 112 Plus); whether that cab then plays only the right channel is a listening test, or needs the Powercab
-   firmware.
-3. Whether turning a Powercab's knob after a remote master-volume write takes control back at once (expected:
-   every knob move sends a report, so the cab follows the knob). A listening test.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#peripherals) (U-PER-1..7).
 
 ## Addresses
 

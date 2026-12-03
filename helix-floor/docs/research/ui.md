@@ -1,5 +1,11 @@
 # UI internals
 
+- **Covers:** the render task and buffer flip, views / layers / overlays, input events and key codes, the panel records,
+  drawing and widgets, the home screen, other screens, the knob step and the filter hook, repaint recipes.
+- **Read when:** drawing on the screen, reacting to keys, knobs or switches, or changing how a knob steps a value.
+- **Related:** [screens.md](screens.md), [fonts.md](fonts.md), [pictures.md](pictures.md),
+  [footswitches.md](footswitches.md), [panel.md](panel.md), [helixcore.md](helixcore.md).
+
 This note covers the Floor's on-screen UI and front panel: the render task and its buffer flip, views, layers and
 overlays, the framebuffers, input events (keys, knobs, the four detect inputs), the records sent to the panel MCU,
 the drawing and widget calls, the signal-flow (home) screen, the model browser, and the path a parameter knob turn
@@ -610,25 +616,7 @@ Two objects: a grid model that mirrors the preset's blocks, and the view that dr
 
 ## Open questions
 
-1. **Detect codes 0 and 1** (unit). Read the u32 at `0x28175a90` (4 bytes, read-only) with and without an XLR cable
-   in the mic input: a bit that flips names it. If neither does, codes 0 and 1 are not wired to a jack.
-2. **The touch codes** (unit; needs a read of bank-1 RAM). Read the panel receive state at `0x100805a0` (`0x18`
-   bytes: buffer, size, write index at `+0x10`) and the ring at `0x10080330` (`0x200` bytes) right after lightly
-   touching each footswitch cap: each panel message is 16 bytes ending in `{class, code, 0, 0, s32 value}`, the
-   newest just before the write index; FS1..FS12 should give `0x14..0x1f` in order.
-3. **The blink period in modes 6 and 10** (unit, camera): film a blinking ring and compare the period with its word
-   (about 0.9 x word or 1.0 x word); the check is in [panel.md](panel.md).
-4. **The untested recipes** (build): the browser hiding in the hook at `0x2814baea` and the new editing screen are
-   [inferred] design advice; the wrapping of `0x280d1e7c` and the knob-step advice rest on code reads but have not
-   been built either. A build on a unit settles each.
-5. **Whether Preset Spillover keeps the old preset's tails** (unit, listen only): turn Preset Spillover on, play
-   through a preset with a long delay or reverb tail, change preset while it rings. The tail still sounding confirms
-   the [inferred] purpose of the path flip.
-6. **Which clock port is DIN and which USB** (unit + host, read-only): while a computer sends MIDI clock over USB
-   only, read the two tracker state words (4 bytes each) at `0x28195678` (port 0) and `0x281958a0` (port 1). The
-   one reading `0x28111565` (running) is the USB port; port 0 running confirms port 0 = USB.
-7. **What the UI block family id of `0x2808ad58` is** (open): find the core or record field its callers pass (the
-   stomp footswitch code and the performance view) and how it maps to the browser category.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#ui) (U-UI-1..7).
 
 ## Addresses
 

@@ -1,5 +1,11 @@
 # Editing screens
 
+- **Covers:** the shared 6-knob panel, the map of views, layers and overlays, the Menu, the block inspector, Bypass
+  Assign, Controller Assign, the other inspectors, the footswitch edit screens.
+- **Read when:** changing or adding an editing screen, a Menu entry or knob text.
+- **Related:** [ui.md](ui.md), [helixcore.md](helixcore.md), [footswitches.md](footswitches.md),
+  [controllers.md](controllers.md), [fonts.md](fonts.md).
+
 This note is for feature authors who want to change or add to the Floor's editing screens: the 6-knob parameter
 panel at the bottom of every layer screen, the map of every view, layer and overlay, the block inspector, Bypass
 Assign, Controller Assign, the Menu, the confirmation panel, the save, setlist, Command Center and tuner
@@ -415,19 +421,7 @@ equal to the inspector's), `+0x5e` page count, `+0x60` shown. On show (`0x280bb4
 
 ## Open questions
 
-1. **What the unit shows** (unit, look only). On an IR block's inspector: the value above the name, the IR name in
-   title 2 and the slot knob's value text; on the Menu, an empty knob 4. On an Input block with source Multi:
-   Guitar In-Z on knob 4, Guitar Pad on knob 5 and four pages. On a delay, pressing and releasing the Time knob
-   switches between a time value and a note value.
-2. **Controller Assign's dual-block test** (open): that `0x280a5ee4` reads the block descriptor's byte 0 as "has a
-   second model". A read of who writes that byte (or a dual block's descriptor in an emulated build) settles it.
-3. **What the Command Center Action panel's slot bytes `+6` / `+7` / `+8` mean** (open): a read of the command
-   model's writers of those bytes and of the tests `0x280a16f4` / `0x280a19b0`.
-4. **The unit of the gain-reduction meter** (host): neither the firmware nor its pictures name it; Line 6's
-   documentation or HX Edit's meter shows whether the -18 .. 0 style scales are dB.
-5. **Not read in full** (open): overlay 0's data `0x281854a0` and app init `0x280933bc` (known here from their
-   registrations). Static reads; no other question depends on them.
-6. **A new editing screen** (build): the hook point above is untested design advice; a build on a unit settles it.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#screens) (U-SCR-1..6).
 
 ## Addresses
 

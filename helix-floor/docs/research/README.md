@@ -5,8 +5,14 @@ anyone writing a feature. They carry addresses, sizes, layouts and what things d
 or data (see [CONTRIBUTING.md](../../../CONTRIBUTING.md)). The dated log of experiments stays in
 [FINDINGS.md](../FINDINGS.md).
 
+**Start here:** [MAP.md](MAP.md) says, for each kind of feature, which note sections to read, which hook points, free
+IDs and free memory to use, which stock traps to avoid and which questions are still open. [UNKNOWNS.md](UNKNOWNS.md)
+lists every open question (with what it blocks and how to check it) and indexes the inferred claims.
+
 | Note | Covers |
 |---|---|
+| [MAP.md](MAP.md) | start here: each kind of feature work, with the sections, hooks, free resources, traps and open questions that apply |
+| [UNKNOWNS.md](UNKNOWNS.md) | every open question (`U-<AREA>-n`: what it blocks, how to check it) and an index of the inferred claims |
 | [memory.md](memory.md) | segments, stacks, free RAM (incl. the segment-1 tail, checked on a unit), the boot state word, running from RAM |
 | [global_settings.md](global_settings.md) | the settings store, records and limits, saving, resets, the category grid and page tables |
 | [editor_protocol.md](editor_protocol.md) | the USB editor protocol: transport, framing, the command table, free command IDs, IR commands |

@@ -1,5 +1,10 @@
 # Updates and boot: how an install writes a copy, the boot check, Entry 0 and Entry 1
 
+- **Covers:** how an install writes and commits a partition, the update protocol's replies, the boot header check, boot
+  failure, factory modes, Entry 0 and Entry 1, rules for builds.
+- **Read when:** making any image, or recovering a unit.
+- **Related:** [storage.md](storage.md), [memory.md](memory.md), [panel.md](panel.md), [pictures.md](pictures.md).
+
 The main program of firmware 3.80.0 is stored twice: Entry 0 (partition 0, type 2) and Entry 1 (partition 1,
 type 3), byte-identical in the stock file. This note covers what the main program itself does with the two copies:
 how an install writes a partition (and what the update protocol's replies hold), what the boot checks, what a boot
@@ -201,17 +206,7 @@ They can reset or overwrite data on the unit. Do not use them, and do not use th
 
 ## Open questions
 
-1. **The bootloader's own checks and order** (host: needs the bootloader image). The state it starts from is read
-   [verified on a unit: read-only eMMC reads of sectors `0x0`, `0x1`, `0x4003`, `0x4004`]: both 16-byte headers carry
-   magic `0x56112603` and version `0x03800000`, Entry 1 the stock CRC `0xc2103472` and length `0x171cc0`, Entry 0 the
-   installed build's own CRC and length; both `0x34`-byte image headers carry magic `0x230b0c5e`, type 2, their copy's
-   size and CRC, the entry point `0x100000e5` and the argument block `0x1008025c` (size `0x20`). That is the starting
-   point of the inferred rule, not the rule.
-2. **The order in which the Line 6 Updater writes the entries** (host side; a USB capture of an install would show
-   it).
-3. **What the information reply's three flags and the select reply's key 4 mean** (host: no host program on hand
-   reads them; a newer Line 6 host program would be needed). Whether keys 1..3 are timeouts would show in the host
-   code that reads the stored values, or in a USB capture of a slow install.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#update_and_boot) (U-BOOT-1..4).
 
 ## Addresses
 

@@ -1,5 +1,11 @@
 # HelixCore: the engine between the UI and the DSPs
 
+- **Covers:** the core object and block records, the lock and calling pattern, notices, the event bus subscriber,
+  applying a preset to a DSP, setting models and parameters, which task calls what.
+- **Read when:** changing blocks, parameters, bypass or presets from feature code.
+- **Related:** [dsp_flow.md](dsp_flow.md), [kernel.md](kernel.md), [preset_load_save.md](preset_load_save.md),
+  [ui.md](ui.md).
+
 HelixCore is the layer of the Floor's ARM main program (firmware 3.80.0, Entry 0) that every block, parameter,
 bypass, tempo and preset change goes through: the UI, the USB editor, MIDI, snapshots and the preset loader all call
 its entries, and it drives appDsp and the DSPs underneath ([dsp_flow.md](dsp_flow.md)). This note is for feature
@@ -338,11 +344,7 @@ sequenceDiagram
 
 ## Open questions
 
-- The task that runs the Variax callbacks `0x2809d358` / `0x2809d884` (a MIDI channel of kind 6 on `0x28196dd4`,
-  registered at `0x2809e196`): settle by following `0x28110eb0` / `0x28110eec` after `0x2809e1a4` and the MIDI hub's
-  +`0x14` list walker to the hub input that feeds that channel.
-- What the four fixed meter-record pairs of `0x2814d634` measure (category 14 above is [inferred]): settle as
-  [tuner_meters.md](tuner_meters.md) says.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#helixcore) (U-CORE-1..2).
 
 ## Addresses
 

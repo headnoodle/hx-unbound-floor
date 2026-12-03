@@ -1,5 +1,10 @@
 # Controllers, expression pedals and the Command Center
 
+- **Covers:** controller assignments and `ctrl_apply`, the expression pedals and their calibration, the Command Center.
+- **Read when:** driving a parameter, setting or bypass from a new source, or sending Command Center messages.
+- **Related:** [ui.md](ui.md), [footswitches.md](footswitches.md), [midi.md](midi.md), [snapshots.md](snapshots.md),
+  [screens.md](screens.md).
+
 How firmware 3.80.0 ties a controller (an expression pedal, a footswitch, a MIDI CC, a Variax knob, snapshots) to a
 target (a block parameter, a global setting, a block's bypass), how the expression pedals are read, and how the
 Command Center sends MIDI and other commands. It is written for a feature that wants a new source to drive a target,
@@ -210,8 +215,7 @@ flowchart LR
 
 ## Open questions
 
-- **Instant wait after a snapshot change** (host): fire an Instant with wait 1 (shown "50 ms") after a snapshot
-  change and after a preset load, and time the MIDI out on a PC: about 5 ms and 50 ms confirm the read.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#controllers) (U-CTL-1).
 
 ## Addresses
 

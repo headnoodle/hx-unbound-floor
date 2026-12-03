@@ -1,5 +1,11 @@
 # Snapshots, tempo and the looper
 
+- **Covers:** snapshot storage and recall, Preset Spillover, reading, setting, tapping and following the tempo, the
+  looper's entry points.
+- **Read when:** changing snapshots or the tempo, or driving the looper.
+- **Related:** [midi.md](midi.md), [controllers.md](controllers.md), [footswitches.md](footswitches.md),
+  [preset_format.md](preset_format.md).
+
 How firmware 3.80.0 stores and recalls snapshots, how the tempo (BPM) is read, set, tapped and followed from MIDI
 clock, and where the looper can be driven from. It is written for a feature that wants to change snapshots or the
 tempo itself. All addresses are in Entry 0; code is Thumb, so add 1 to call. Several results below were
@@ -268,10 +274,7 @@ flowchart TD
 
 ## Open questions
 
-- The clock-lost path on a unit: with Receive MIDI Clock on and a clock running from a PC, stop sending F8 without
-  sending FC; the tempo inspector should leave "External" after about 0.5 to 1 s (list 2). Sending FC instead
-  should do the same at once (list 1). A different timing means the tracker's 500 ms check works otherwise than
-  the code reading.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#snapshots) (U-SNAP-1).
 
 ## Addresses
 

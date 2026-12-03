@@ -1,5 +1,11 @@
 # Preset format (stored file and editor blob)
 
+- **Covers:** the preset container, every section and key, raw presets, and how stock firmware treats unknown keys,
+  unknown models and over-budget paths.
+- **Read when:** writing or editing preset files or edit-buffer blobs.
+- **Related:** [preset_load_save.md](preset_load_save.md), [editor_protocol.md](editor_protocol.md),
+  [dsp_flow.md](dsp_flow.md), [snapshots.md](snapshots.md).
+
 This note describes the preset file of firmware 3.80.0 as the main program (Entry 0) writes and reads it, for tools
 that build or edit presets, such as HX Edit Unbound. Code is Thumb, so add 1 to call. The same container is used for
 the stored preset file (librarian 0x04 / 0x05 / 0x08) and the editor's edit-buffer blob (editor 0x16 read, 0x15
@@ -219,7 +225,7 @@ flowchart LR
 
 ## Open questions
 
-None at present.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#preset_format) (none at present).
 
 ## Addresses
 

@@ -1,5 +1,11 @@
 # Editor (USB) protocol
 
+- **Covers:** the USB editor transport (router, streams, services), the command table and dispatch, free command ids,
+  what every stock command group does.
+- **Read when:** adding an editor command, or writing a host tool that talks to the Floor.
+- **Related:** [m0_usb.md](m0_usb.md), [preset_format.md](preset_format.md), [preset_load_save.md](preset_load_save.md),
+  [storage.md](storage.md), [kernel.md](kernel.md).
+
 This note covers how HX Edit and the repo's host tools talk to the Floor over USB, as the Floor's main program
 handles it: Entry 0 of firmware 3.80.0, both the small M0 USB core (`0x2000xxxx`) and the M4 application
 (`0x28xxxxxx`). Code is Thumb, so code addresses here are even; add 1 to call one. RAM addresses are given as they
@@ -421,13 +427,7 @@ core allows one per preset), 8 is empty; 4 and 5 exist but no position maps to t
 
 ## Open questions
 
-- An HX Edit USB capture would settle what the firmware cannot show: when HX Edit sends 0x2E / 0x2F (drag a split
-  and a merge), 0x66, 0x67 / 0x68 and 0x0E (a setlist import, a connect); whether it sends 0x22, 0x1B, 0x4B, 0x53 /
-  0x54 and 0x79, and with what; which favourite commands it uses and what it puts in 0x72's key 0x44; whether
-  0x6D-0x6F are its user-model-default commands; and whether the 31-character IR name cut is its own (rename an IR
-  with a long name).
-- How the user-model-default ids (0..0x340) map to the model database's 863 table positions (model_db.md, ui.md):
-  reading the id lookups the store set-up uses (`0x2813e7ac`, `0x281380f4`) would settle it.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#editor_protocol) (U-ED-1..3).
 
 ## Addresses
 

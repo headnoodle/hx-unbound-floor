@@ -1,5 +1,10 @@
 # M0 core: USB device, USB audio, inter-core IPC
 
+- **Covers:** the M0 core: start-up and RTOS, the USB device and descriptors, vendor requests, USB audio, the inter-core
+  mailboxes, USB MIDI, the keyboard, the ECOM bus, free M0 resources.
+- **Read when:** adding a USB interface, using the mailboxes, or touching USB audio or MIDI.
+- **Related:** [editor_protocol.md](editor_protocol.md), [midi.md](midi.md), [kernel.md](kernel.md).
+
 The Floor's main processor has a second, small Cortex-M0 core. In firmware 3.80.0 its program is segment 3 of Entry 0
 (`0x20000000..0x200066c4`, AHB SRAM), and it runs the whole USB device: enumeration, the vendor bulk pipe HX Edit
 uses, USB audio, USB MIDI and a HID keyboard. No M4 access to the USB controller was found; the M4 talks to the
@@ -295,25 +300,7 @@ flowchart LR
 
 ## Open questions
 
-1. **Which device drives the I2S0 clocks** (the DSP's serial port or the codec / FPGA side). The firmware side is
-   settled (the LPC is a slave and makes no audio clock); the schematic, a probe on P6_0 / P3_1, or the SHARC's
-   serial-port set-up would settle the partner.
-2. **Do stream restarts cause the short glitches?** The 2026-11-09 click test (FINDINGS) found two 32-48-sample
-   events in two minutes without NAM. Unit, read-only: while audio plays and records over USB, read `0x20006b48`
-   (16 bytes: words received u64, words sent u64) and `0x20006b78` (2 bytes: restart pending, streaming) every
-   0.5 s for 2-3 minutes. The received count should grow by about 384,000 a second; a fall to a small value is a
-   restart. Restarts at the click times mean they cause them; clicks with no restart mean another cause.
-3. **The M0's start address.** Unit, read-only: read `0x40043404` (4 bytes). `0x20000000` confirms the default
-   map; any other value means the bootloader remaps the M0.
-4. **The M0 tick rate.** Unit, read-only: read the M0 tick `0x20006800` (8 bytes) and TIMER1 `0x40085008`
-   (4 bytes) back to back, again 60 s later. Tick difference x 10 = TIMER1 difference confirms the 10 us tick and
-   the microsecond sleep; a constant factor k between them means the M0's RIT clock differs by k.
-5. **The ECOM device.** Which part answers at `0x58..0x5F` on the P2_3 / P2_4 lines needs the board or its
-   datasheet.
-6. **The M0's spare CPU.** No read-only measure exists (the M0 has no cycle counter). A test build that counts idle
-   loops or toggles a pin around the I2S interrupt would check the modelled 41-44% spare at 8 channels.
-7. **The M0's interrupt-stack (MSP) peak.** Unit, read-only: read `0x2000be00..0x2000c000` (0x200 bytes) during USB
-   audio; the first byte from the bottom that is not `0xff` marks the deepest use.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#m0_usb) (U-M0-1..7).
 
 ## Addresses
 

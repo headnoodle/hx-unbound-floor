@@ -1,5 +1,11 @@
 # ARM->DSP messages and the IR path
 
+- **Covers:** ARM -> DSP message layers, framing and types, the resource cache, type 0x21 sub-commands, deferred events,
+  the IR load / clear path and its slot bounds.
+- **Read when:** sending anything new to a DSP (NAM data, a new sub-command), or reading what a stock message does.
+- **Related:** [dsp_core.md](dsp_core.md), [dsp_flow.md](dsp_flow.md), [model_db.md](model_db.md),
+  [helixcore.md](helixcore.md).
+
 This note covers how the Floor's ARM main program sends messages to the two SHARC DSPs, what each message type that
 stock code sends does, and how a User IR travels from the ARM into DSP memory. It applies to firmware 3.80.0 only.
 ARM addresses are in Entry 0 (the ARM main program): the kernel and DSP link driver sit in local SRAM (`0x1000xxxx`)
@@ -330,11 +336,7 @@ sequenceDiagram
 
 ## Open questions
 
-1. The audible effect of subs `0x0F` and `0x12` (`DM 0xC74A0` / `0xC74A2`) during a preset change: a listening test
-   with an audio capture across a preset change; not a memory read.
-2. What `DM 0xC74A1` (sub `0x10`) does to the glide of primitives `0x2397` / `0x23A8` beyond keeping the step's sign:
-   a decode of the rest of the ramp kernel around `sw:00127699` (only `sw:0012764e..sw:001276c0` is read), then a
-   listening test of a tempo change with Tap Tempo Pitch set to Transparent and to its other value.
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#dsp_messages) (U-MSG-1..2).
 
 ## Addresses
 
