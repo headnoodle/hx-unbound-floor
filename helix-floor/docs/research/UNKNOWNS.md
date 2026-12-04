@@ -25,7 +25,7 @@ notes keep the facts; [MAP.md](MAP.md) says which questions matter for which kin
 | STO | [storage.md](storage.md) | [U-STO-1..6](#storage) | [4](#storage-inferred) |
 | MSG | [dsp_messages.md](dsp_messages.md) | [U-MSG-1..2](#dsp_messages) | [2](#dsp_messages-inferred) |
 | FLOW | [dsp_flow.md](dsp_flow.md) | [U-FLOW-1..2](#dsp_flow) | [7](#dsp_flow-inferred) |
-| DSP | [dsp_core.md](dsp_core.md) | [U-DSP-1..10](#dsp_core) | [13](#dsp_core-inferred) |
+| DSP | [dsp_core.md](dsp_core.md) | [U-DSP-1..2, 4..9](#dsp_core) | [12](#dsp_core-inferred) |
 | UI | [ui.md](ui.md) | [U-UI-1..7](#ui) | [9](#ui-inferred) |
 | FS | [footswitches.md](footswitches.md) | [U-FS-1..2](#footswitches) | [1](#footswitches-inferred) |
 | CTL | [controllers.md](controllers.md) | [U-CTL-1](#controllers) | 0 |
@@ -37,7 +37,7 @@ notes keep the facts; [MAP.md](MAP.md) says which questions matter for which kin
 | FONT | [fonts.md](fonts.md) | [U-FONT-1..2](#fonts) | [2](#fonts-inferred) |
 | PF | [preset_format.md](preset_format.md) | [none](#preset_format) | 0 |
 | MDB | [model_db.md](model_db.md) | [U-MDB-1..3](#model_db) | [3](#model_db-inferred) |
-| PER | [peripherals.md](peripherals.md) | [U-PER-1..2, 4..7](#peripherals) | [8](#peripherals-inferred) |
+| PER | [peripherals.md](peripherals.md) | [U-PER-1..2, 4..7](#peripherals) | [7](#peripherals-inferred) |
 | CORE | [helixcore.md](helixcore.md) | [U-CORE-1..2](#helixcore) | [3](#helixcore-inferred) |
 | PLS | [preset_load_save.md](preset_load_save.md) | [U-PLS-1..3](#preset_load_save) | 0 |
 | SCR | [screens.md](screens.md) | [U-SCR-1..6](#screens) | [4](#screens-inferred) |
@@ -47,15 +47,13 @@ notes keep the facts; [MAP.md](MAP.md) says which questions matter for which kin
 
 ## Summary by check type
 
-### Unit, read-only (18)
+### Unit, read-only (16)
 
 - [U-STO-1](#u-sto-1) What are the extra preset files 1024 and 1025 for?
 - [U-FLOW-1](#u-flow-1) Are records 14 and 15 and the looper record used as the allocator says, and what is a split preset's flow state on a unit?
 - [U-DSP-1](#u-dsp-1) Is `DM 0x2F4202..0x2FFFFF` unused on both DSPs under a heavy preset, after a power cycle and across preset changes?
 - [U-DSP-2](#u-dsp-2) How large is the DSP SDRAM, and is `0x135DF30..0x21FFFFF` free?
-- [U-DSP-3](#u-dsp-3) Does DSP 1, and not DSP 0, read `DM 0xC7360` = 1?
 - [U-DSP-4](#u-dsp-4) Does the sound keep going while the host link is stalled?
-- [U-DSP-10](#u-dsp-10) Is DSP 1's link port 1 wired to DSP 0's link port 0 (a return path for audio)?
 - [U-UI-1](#u-ui-1) Which jack are detect codes 0 and 1?
 - [U-UI-2](#u-ui-2) Do FS1..FS12 give touch codes 0x14..0x1f in order? (same check as U-PNL-1)
 - [U-UI-6](#u-ui-6) Which MIDI clock port is DIN and which USB?
@@ -332,17 +330,6 @@ unit?** **Blocks:** features that place amps or dual cabs, or rely on the record
    preset change (unchanged = unused). Different = a larger part. On the host instead: decode DDR2CTL0's row / column
    / bank fields with the ADSP-2146x hardware reference, or read the memory chip's part number.
 
-#### U-DSP-3
-
-**Does DSP 1, and not DSP 0, read `DM 0xC7360` = 1?** **Blocks:** features aimed at the Variax DSP or at the
-digital-output / L6 Link DSP. **Check:** unit, read-only. **Note:** [dsp_core.md, Key facts](dsp_core.md#key-facts).
-
-3. **Confirm which DSP has `DM 0xC7360` = 1.** On the unit, read-only: read `DM 0xC7360` (1 word) on each DSP.
-   Expected: DSP 0 reads 0, DSP 1 reads 1. The other way round = the reading from the ARM's port routing is wrong and
-   the roles under "Which DSP is which" swap. On the DSP that reads 1 also read `DM 0xC736D` and `DM 0xC736E` and
-   compare them with the digital-output format and rate in Global Settings (0 = S/PDIF consumer, 1 = AES
-   professional).
-
 #### U-DSP-4
 
 **Does the sound keep going while the host link is stalled?** **Blocks:** understanding and fixing the editor-write
@@ -401,23 +388,6 @@ kernel through these types instead of a new sub-command. **Check:** offline. **N
 sends](dsp_core.md#types-the-arm-never-sends).
 
 The text stays in the note: [dsp_core.md, Types the ARM never sends](dsp_core.md#types-the-arm-never-sends).
-
-#### U-DSP-10
-
-**Is DSP 1's link port 1 wired to DSP 0's link port 0, so audio could go from DSP 1 back to DSP 0?** **Blocks:** any
-feature that runs work on DSP 1 for a block in path 1 (for example a heavy NAM block on path 1 computed on DSP 1).
-**Check:** unit, read-only. **Note:** [dsp_core.md](dsp_core.md).
-
-10. Both DSPs run the same link driver: link port 1 transmits and link port 0 receives, whatever the role
-    [verified offline]. DSP 0 sends one 0x404-word audio frame per block on its link port 1 (64 mono channels of 16
-    samples; DSP 0 uses channels 0..43) and DSP 1 renders from it [verified offline]. On DSP 0 the link port 0 receive
-    is armed, and its receive buffer (`DM 0xC549E`) held a message frame (type 2) in a live read [verified on a unit,
-    read-only]. That DSP 1's link port 1 is the sender, i.e. that the two DSPs form a ring, is [inferred]: nothing else
-    fills that buffer. Stock sends only messages in that direction, never audio, and DSP 0 has no audio receive ring
-    (`DM 0xC508C` = 0), so a stock DSP 0 must never be sent an audio (type 1) frame. Read-only check: on DSP 1, read
-    `DM 0xC7493..0xC7498` (link callbacks, expected `0x177AAC`, `0x177A68`, ...), `DM 0xC508C` and `DM 0xC508E` (expected
-    `0xC4884` and 0) and `DM 0xC4651..0xC4652` (expected own address `0x200`); on DSP 0, read `DM 0xC549E..0xC54AE`
-    twice a moment apart while messages flow (a change confirms traffic arriving).
 
 ### ui
 
@@ -1054,8 +1024,6 @@ One line per [inferred] tag in a note's text, grouped by note. The tag and its r
 
 - [dsp_core.md, Key facts](dsp_core.md#key-facts): bit 13 of IOP register `0x1C31`, which picks each DSP's role, reads a
   strap pin.
-- [dsp_core.md, Key facts](dsp_core.md#key-facts): DSP 0 reads role 0 and DSP 1 reads 1 (rests on the ARM's port
-  routing; U-DSP-3).
 - [dsp_core.md, The host link](dsp_core.md#the-host-link): during a host-link stall the frame thread keeps rendering, so
   the sound goes on (U-DSP-4).
 - [dsp_core.md, Class hook functions](dsp_core.md#class-hook-functions): the `0x822` hooks' effects on the NAM kernel
@@ -1154,7 +1122,6 @@ One line per [inferred] tag in a note's text, grouped by note. The tag and its r
 - [peripherals.md, Product 0x18 over L6 Link](peripherals.md#product-0x18-over-l6-link): neither editor's files name
   product 0x18 (U-PER-1).
 - [peripherals.md, Variax](peripherals.md#variax): setting 0x38 is HX Edit's Model Mag Mode.
-- [peripherals.md, Variax on DSP 0](peripherals.md#variax-on-dsp-0): DSP 0 is the Variax DSP (U-DSP-3).
 - [peripherals.md, Digital audio I/O](peripherals.md#digital-audio-io): which jack carries the digital output is not in
   the firmware.
 

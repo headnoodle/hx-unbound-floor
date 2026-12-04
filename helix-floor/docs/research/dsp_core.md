@@ -1,7 +1,7 @@
 # DSP core: code, host messages, rendering, heaps and memory map
 
-- **Covers:** Entry 2 on both SHARCs: message handlers, the host link, threads and the frame loop, rendering and kernel
-  calls, class hooks, the idle word, heaps, the class registry, the SDRAM map.
+- **Covers:** Entry 2 on both SHARCs: message handlers, the host link, the link between the two DSPs, threads and the
+  frame loop, rendering and kernel calls, class hooks, the idle word, heaps, the class registry, the SDRAM map.
 - **Read when:** changing DSP code or a kernel, or looking for DSP memory for feature data.
 - **Related:** [dsp_messages.md](dsp_messages.md), [model_db.md](model_db.md), [peripherals.md](peripherals.md),
   [dsp_flow.md](dsp_flow.md).
@@ -68,8 +68,10 @@ flowchart TD
     and the user-bit (L6 Link) feed;
   - it also picks some buffer sizes (`0x100` / `0x200` in `sw:0060821c`).
   The ARM sends the Variax port `0x113` to DSP 0 and the digital-output port `0x212` to DSP 1
-  ([dsp_messages.md](dsp_messages.md)), so DSP 0 reads 0 and DSP 1 reads 1 [inferred: rests on that routing; the
-  unit read is under "Open questions"].
+  ([dsp_messages.md](dsp_messages.md)), and DSP 0 reads 0 and DSP 1 reads 1 [verified on a unit, read-only: the DSP
+  running path 1 read 0 and own message address `0x100`, the DSP running path 2 read 1 and `0x200`]. With two
+  Powercabs on L6 Link, DSP 1 held `DM 0xC736C..0xC736E` = 1 (feed on), 1 (AES professional), 96,000 (rate), and
+  DSP 0 held 0, 0, 48,000 [verified on a unit, read-only].
 
 ## Handlers for the types the ARM sends
 
@@ -225,6 +227,36 @@ flowchart TD
   receive task reads. If that task stops reading while the ARM keeps sending, the DSP's outgoing ring fills, the host
   loop stops reading, its incoming ring fills, and then the ARM's sender waits as well; keep the receive path free of
   waits on locks that a sender holds.
+
+## The link between the two DSPs
+
+[verified offline unless marked]
+
+- **Wiring: a ring.** On both DSPs link port 1 only transmits and link port 0 only receives, whatever the role
+  (`LCTL1` = `0x44B` / `0x40B`, `LCTL0` = `0x403`; the link clock is the core clock / 3). DSP 0's port 1 feeds DSP 1's
+  port 0, and DSP 1's port 1 feeds DSP 0's port 0 [verified on a unit, read-only: DSP 1's port 0 receive buffer held
+  audio frames that changed between two reads, and only DSP 0 sends them; a 3-word message sat in DSP 1's link object
+  (`DM 0xC5097..0xC509B`) and, framed as type 2, in DSP 0's port 0 receive buffer `DM 0xC549E`, while DSP 0's own
+  link object held nothing]. This ring is the only data path found between the two chips: their serial ports share no
+  data line.
+- **Link state** [verified on a unit, read-only, both DSPs]: `DM 0xC7493..0xC7498` = port 0 re-arm `sw:00177aac`,
+  port 1 `sw:00177a68`, receive callback `sw:00174bf6`, `sw:00174b26`, then the link object `DM 0xC5090` twice. The
+  link object is {router `DM 0xC4666`, frame size `0x404`, send `sw:00174ad2`, receive arm `sw:00174d41`, 1, queue
+  `DM 0xC5095`, `DM 0xC5095`, 2}; messages queued for the peer follow it. Checksum errors are counted in
+  `DM 0xC4882` (query 11 of type `0x20`): 0 on both.
+- **Message addresses.** Own address `DM 0xC4652` (DSP 0 `0x100`, DSP 1 `0x200`), peer address `DM 0xC4651`
+  [verified on a unit, read-only]. Messages for the peer go to the link object; everything else goes to the host link.
+- **Audio frames (type 1), DSP 0 to DSP 1.** `0x404` words: a 4-word header {1, DMA half, `0x400`, checksum} and 64
+  mono channels of 16 samples. DSP 0 builds and sends one per block at the end of its frame loop (`sw:00174dbc`) and
+  uses channels 0..43; 44..63 are free. Its send buffers are the table `DM 0xC508E`. DSP 1 copies each frame into its
+  receive ring `DM 0xC508C` (buffers `DM 0xC4884` and `DM 0xC4C88`), takes its I/O DMA half from the header, and skips
+  a block, counting it in `DM 0xC74C6`, when no frame has arrived. DSP 1 therefore runs one block per DSP 0 block
+  [verified on a unit, read-only: the header changed between reads, 0 skipped blocks].
+- **DSP 1 to DSP 0 carries only messages.** DSP 0 has no audio receive ring (`DM 0xC508C` = 0) and DSP 1 no audio send
+  buffers (`DM 0xC508E` = 0) [verified on a unit, read-only]. DSP 0's receive callback would copy a type-1 frame
+  through that null pointer, so sending audio back to DSP 0 needs a new frame type with its own handler on DSP 0.
+  Traffic in that direction is rare: DSP 0's receive buffer was unchanged between two reads a minute apart [verified
+  on a unit, read-only].
 
 ## Threads and the audio frame loop
 
@@ -554,7 +586,7 @@ flowchart TD
 
 ## Open questions
 
-Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#dsp_core) (U-DSP-1..10).
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#dsp_core) (U-DSP-1..2, 4..9).
 
 ## Addresses
 

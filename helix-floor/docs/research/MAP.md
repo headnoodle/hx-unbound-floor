@@ -151,7 +151,8 @@ apply to every feature and a glossary are at the end.
   [The resource cache](dsp_messages.md#the-resource-cache); [Type 0x21 sub-commands](dsp_messages.md#type-0x21-sub-commands);
   [The IR path](dsp_messages.md#the-ir-path) (slot bounds, and what a NAM-load message would need);
   [dsp_core.md, Handlers for the types the ARM sends](dsp_core.md#handlers-for-the-types-the-arm-sends);
-  [The host link](dsp_core.md#the-host-link); [Rendering and the block calling convention](dsp_core.md#rendering-and-the-block-calling-convention);
+  [The host link](dsp_core.md#the-host-link); [The link between the two DSPs](dsp_core.md#the-link-between-the-two-dsps);
+  [Rendering and the block calling convention](dsp_core.md#rendering-and-the-block-calling-convention);
   [Class hook functions](dsp_core.md#class-hook-functions); [Heaps](dsp_core.md#heaps);
   [Class registry and the parameter map](dsp_core.md#class-registry-and-the-parameter-map); [DSP SDRAM map](dsp_core.md#dsp-sdram-map).
 - **Hooks:** the app wrappers `0x28116710..0x2811684c` into the DSP manager; the IR sender `0x2809be54` (both DSPs,
@@ -162,8 +163,9 @@ apply to every feature and a glossary are at the end.
 - **Rules and traps:** the resource cache is ARM-managed and compacted, so a feature cannot keep data there; data
   past the `0x1000`-word value buffer must be chunked; IR slots stop at 127 on both sides; the DSP's reply write waits
   for ever while its outgoing ring is full and neither side has time-outs, so keep the ARM's DSP receive path free of
-  blocking; a new primitive id needs a free record inside the first 202 (nothing can be appended).
-- **Unknowns:** [U-DSP-1](UNKNOWNS.md#u-dsp-1) .. [U-DSP-10](UNKNOWNS.md#u-dsp-10), [U-MSG-1](UNKNOWNS.md#u-msg-1),
+  blocking; a new primitive id needs a free record inside the first 202 (nothing can be appended); never send an
+  audio (type 1) link frame to DSP 0, which has no audio receive ring: a return path from DSP 1 needs a new frame type.
+- **Unknowns:** [U-DSP-1](UNKNOWNS.md#u-dsp-1), [U-DSP-2](UNKNOWNS.md#u-dsp-2), [U-DSP-4](UNKNOWNS.md#u-dsp-4) .. [U-DSP-9](UNKNOWNS.md#u-dsp-9), [U-MSG-1](UNKNOWNS.md#u-msg-1),
   [U-MSG-2](UNKNOWNS.md#u-msg-2), [U-MDB-2](UNKNOWNS.md#u-mdb-2).
 
 ## Models, block placement, DSP cost
@@ -241,7 +243,7 @@ apply to every feature and a glossary are at the end.
   feature uses another source; the link carries about 12,000 bytes a second; keep each command-5 block within
   `0x100` words; read the receive buffer with the message length; with Remote Off nothing is sent; a cab's knob does
   not move after a remote volume write.
-- **Unknowns:** [U-PER-1](UNKNOWNS.md#u-per-1), [U-PER-2](UNKNOWNS.md#u-per-2), [U-PER-4](UNKNOWNS.md#u-per-4) .. [U-PER-7](UNKNOWNS.md#u-per-7), [U-DSP-3](UNKNOWNS.md#u-dsp-3),
+- **Unknowns:** [U-PER-1](UNKNOWNS.md#u-per-1), [U-PER-2](UNKNOWNS.md#u-per-2), [U-PER-4](UNKNOWNS.md#u-per-4) .. [U-PER-7](UNKNOWNS.md#u-per-7),
   [U-DSP-8](UNKNOWNS.md#u-dsp-8), [U-CORE-1](UNKNOWNS.md#u-core-1).
 
 ## Pictures and fonts

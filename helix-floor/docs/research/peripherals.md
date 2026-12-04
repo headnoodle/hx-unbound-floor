@@ -331,8 +331,8 @@ ADSP-2146x register map]
 
 - **Which DSP.** The ARM routes port `0x113` to DSP 0. On the DSP side, the start-up `sw:0017461e` builds the
   port-`0x13` link, its two threads and the guitar's UART only on the DSP whose `DM 0xC7360` is 0 (`sw:00608df6`
-  returns at once on the other), so DSP 0 is that DSP [inferred: from the routing]. The unit check is in
-  [dsp_core.md](dsp_core.md).
+  returns at once on the other), and DSP 0 is that DSP [verified on a unit, read-only:
+  [dsp_core.md, Key facts](dsp_core.md#key-facts)].
 - **Command thread** `sw:00608aad` (priority 0x52). After the link opens it sends the connection status packet
   `{0x01000001, status}` (status in `DM 0xC6710`); then it takes each header word's top byte as the type, through
   the table `DM 0xC6711`:
