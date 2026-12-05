@@ -25,7 +25,7 @@ notes keep the facts; [MAP.md](MAP.md) says which questions matter for which kin
 | STO | [storage.md](storage.md) | [U-STO-1..6](#storage) | [4](#storage-inferred) |
 | MSG | [dsp_messages.md](dsp_messages.md) | [U-MSG-1..2](#dsp_messages) | [2](#dsp_messages-inferred) |
 | FLOW | [dsp_flow.md](dsp_flow.md) | [U-FLOW-1..2](#dsp_flow) | [7](#dsp_flow-inferred) |
-| DSP | [dsp_core.md](dsp_core.md) | [U-DSP-1..2, 4..9](#dsp_core) | [12](#dsp_core-inferred) |
+| DSP | [dsp_core.md](dsp_core.md) | [U-DSP-1..2, 4..10](#dsp_core) | [12](#dsp_core-inferred) |
 | UI | [ui.md](ui.md) | [U-UI-1..7](#ui) | [9](#ui-inferred) |
 | FS | [footswitches.md](footswitches.md) | [U-FS-1..2](#footswitches) | [1](#footswitches-inferred) |
 | CTL | [controllers.md](controllers.md) | [U-CTL-1](#controllers) | 0 |
@@ -117,6 +117,7 @@ notes keep the facts; [MAP.md](MAP.md) says which questions matter for which kin
 - [U-DSP-7](#u-dsp-7) Which code calls a node type's teardown hook (record +6), and when?
 - [U-DSP-8](#u-dsp-8) Does anything write channel B's user bits after start-up?
 - [U-DSP-9](#u-dsp-9) What are the class-level entries that types 0x07 / 0x09 / 0x0A / 0x0B reach for?
+- [U-DSP-10](#u-dsp-10) How fast is external-port DMA on one channel, on two, and with the core busy?
 - [U-UI-7](#u-ui-7) What is the UI block family id that `0x2808ad58` takes? (as U-FS-2)
 - [U-FS-2](#u-fs-2) Which block field is the colour-family id that `0x280be2b0` passes to `0x2808ad58`? (as U-UI-7)
 - [U-TUN-1](#u-tun-1) Is the meter unit dBFS?
@@ -388,6 +389,17 @@ kernel through these types instead of a new sub-command. **Check:** offline. **N
 sends](dsp_core.md#types-the-arm-never-sends).
 
 The text stays in the note: [dsp_core.md, Types the ARM never sends](dsp_core.md#types-the-arm-never-sends).
+
+#### U-DSP-10
+
+**How fast is external-port DMA on one channel, on two, and with the core busy?** **Blocks:** any kernel that streams
+data between SDRAM and internal memory each block (rings, weights, delay lines). **Check:** unit, with a test kernel
+(not read-only). **Note:** [dsp_core.md, Running custom ISA code on the DSP](dsp_core.md#running-custom-isa-code-on-the-dsp).
+
+10. **External-port DMA rates.** From a kernel's standby path on DSP 1, time 768-word single-TCB transfers on EMUCLK
+    with the core polling: a read alone (channel 0), a write alone (channel 1), both at once, and both while the core
+    reads SDRAM in its poll loop. The cycles a word for each give the budget; the current figures (27 a word for both
+    channels while the core computes) come from a chain that timed out, not from a clean measurement.
 
 ### ui
 

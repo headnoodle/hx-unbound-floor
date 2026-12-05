@@ -1,7 +1,8 @@
 # DSP core: code, host messages, rendering, heaps and memory map
 
 - **Covers:** Entry 2 on both SHARCs: message handlers, the host link, the link between the two DSPs, threads and the
-  frame loop, rendering and kernel calls, class hooks, the idle word, heaps, the class registry, the SDRAM map.
+  frame loop, rendering and kernel calls, class hooks, the idle word, heaps, the class registry, the SDRAM map, and
+  what custom ISA code meets on the chip (offsets, the cache flush, code in data memory, external-port DMA).
 - **Read when:** changing DSP code or a kernel, or looking for DSP memory for feature data.
 - **Related:** [dsp_messages.md](dsp_messages.md), [model_db.md](model_db.md), [peripherals.md](peripherals.md),
   [dsp_flow.md](dsp_flow.md).
@@ -584,9 +585,46 @@ flowchart TD
   `0x181D`), with a dummy read of `DM 0x200000`. The code's highest static use (`0x135DF2F`) already needs more than
   64 MB, so a 128 MB part (top `0x21FFFFF`) is likely [inferred].
 
+## Running custom ISA code on the DSP
+
+What a feature kernel written in the 48-bit ISA (an amp-slot kernel, like the repo's NAM builds) meets on the chip.
+The repo's simulator (`tools/sharc/ssim.py`) shows none of these, so each needs a rule in the build or its tests.
+
+- **Large offsets in register-relative loads read 0.** [verified on a unit: a test kernel on DSP 1] A load
+  `DM(<data32>, Ia)` (ISA Type 15) with offset `0x9B759` and `I4 = 0` read 0 on the chip, where the simulator reads
+  the word. The same word read as `MODIFY(I4, 0x9B759)` then `DM(0, I4)` returned it. Across the whole stock
+  listing, Type 15 offsets stay within -1038..`0x40B` [verified offline]. Rule: keep Type 15 offsets in that range,
+  and put a larger address in the I register (`MODIFY` or `I = const`) first.
+- **The instruction-cache flush.** The stock program has one `FLUSH CACHE`, at ISA `PM 0x8C23E` (`sw:001246ba`), in
+  the start-up code, and it switches the cache off around it [verified offline]:
+  `BIT SET MODE2 0x10` (CADIS), one instruction, `FLUSH CACHE`, `BIT CLR MODE2 0x10`. A test kernel that ran a bare
+  `FLUSH CACHE` with the cache on froze the whole unit (USB and display) the first time that path ran. The same
+  kernel's paths up to that point ran without fault [verified on a unit: DSP 1, a test kernel, power cycle needed].
+  Rule: copy stock's bracket, and restore MODE2 as it was. That the bracket is enough is [inferred] from stock's use
+  until a kernel with it has run.
+- **ISA code as seen in data memory.** 48-bit instructions occupy three normal words per two instructions: the six
+  bytes of each instruction in turn, little-endian, the same packing as the loader's INIT_L48 payload. In Block 0,
+  `PM 0x8C000` is `DM 0x92000` (DM = `0x92000` + 3/2 (PM - `0x8C000`)). In Block 3 both views start at `0xE0000`
+  (DM = `0xE0000` + 3/2 (PM - `0xE0000`)). So a kernel can write code with plain 32-bit data writes. [verified on a
+  unit, read-only: stock code at `PM 0x8C100` read at `DM 0x92180`, and test code loaded at `PM 0xE4464` and
+  `PM 0x925D6` read at `DM 0xE6696` and `DM 0x9B8C1`, each equal to the image's INIT_L48 payload]
+- **External-port DMA chains.** The registers are DMAC0 / DMAC1 `0x180B` / `0x180C`. Channel 0 has EIEP0, EMEP0, ECEP0,
+  IIEP0, IMEP0, ICEP0, CPEP0 at `0x1820..0x1826`, and channel 1 the same at `0x1830..0x1836`. A TCB is 6 words
+  `{CP, EMEP, EIEP, ICEP, IMEP, IIEP}`. CP is the address of the next TCB's IIEP word & `0x7FFFF`, and 0 ends the
+  chain. A chain starts with DMACx = `0x20` (flush), CPEPx = 0, DMACx = `0x5` (DEN | CHEN; `| 0x2`, TRAN, for internal
+  to external), then CPEPx = the first TCB's IIEP address & `0x7FFFF`. It is done when DMACx & `0x1300000` (DMAS |
+  CHS | EXTS) is 0. During a chain, CPEPx holds the next TCB's pointer and ECEPx the words left in the current one.
+  [verified on a unit: a test kernel's chains on DSP 1, and live reads of these registers]
+- **External-port DMA is slow next to the core.** [verified on a unit: DSP 1, a test kernel] A read chain (SDRAM to
+  Block 1, channel 0) and a write chain (Block 1 to SDRAM, channel 1) running together while the core computed moved
+  832 words in 22,445 cycles, about 27 cycles a word for both channels together. The remaining 1,600 words finished
+  within 27,260 cycles with the core in a polling loop (17 cycles a word or less). How fast one channel alone is, and
+  how much core activity slows it, is [U-DSP-10](UNKNOWNS.md#u-dsp-10). A design that moves thousands of words per
+  16-sample block through the external port should budget from these numbers, not from a nominal bus rate.
+
 ## Open questions
 
-Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#dsp_core) (U-DSP-1..2, 4..9).
+Open questions for this area are in [UNKNOWNS.md](UNKNOWNS.md#dsp_core) (U-DSP-1..2, 4..10).
 
 ## Addresses
 
@@ -598,6 +636,7 @@ The addresses this note uses (**M** = inferred). The full high-confidence lists 
 | `sw:00124204` | fault_stop | H | Interrupts off (MODE1 IRPTEN clear), DM 0xC3B9A = R15 (every caller loads R15 = its PC), zero DM 0xC74E0 (0x4E0), {0xDEADBEEF, R15} at DM 0xC62E2 and 0xC63E2, hang |
 | `sw:00124249` | pll_setup | M | PMCTL (IOP 0x2000) sequence: PLLM = 18, PLLD 0, INDIV 0, DIVEN; CCLK = 18 x CLKIN (450 MHz at 25 MHz) |
 | `sw:001242c4` | ddr2_setup | M | DDR2 controller set-up (IOP 0x1812..0x1817, refresh register 0x181D, refresh divisor 1742) |
+| `sw:001246ba` | start_cache_flush | H | The stock program's only FLUSH CACHE (ISA PM 0x8C23E), inside BIT SET / CLR MODE2 0x10 (CADIS) |
 | `sw:00125fc8` | dai_isr | H | Reads IOP 0x2488: bit 26 -> sw:12608e, bit 2 -> sw:12616f (pulse bit 7 of IOP 0x24A8), bit 1 -> post DM 0xC7395 |
 | `sw:0012608e` | dit_userbits_isr | H | Per DIT block (DAI interrupt sw:00125fc8, status bit 26): 6 words ring A -> IOP 0x24E0..0x24E5, 6 words B -> 0x24E8..0x24ED (0 when DM 0xC736C = 0 or ring empty), 0x24EF = 1; wakes writers |
 | `sw:0012632e` | graph_render | H | Saves the caller's whole register file (sw:1254EB/1255E1), walks the root member table's active render list (+7 base, +8 count) via sw:126373, restores |

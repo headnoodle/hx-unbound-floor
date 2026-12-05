@@ -165,7 +165,11 @@ apply to every feature and a glossary are at the end.
   for ever while its outgoing ring is full and neither side has time-outs, so keep the ARM's DSP receive path free of
   blocking; a new primitive id needs a free record inside the first 202 (nothing can be appended); never send an
   audio (type 1) link frame to DSP 0, which has no audio receive ring: a return path from DSP 1 needs a new frame type.
-- **Unknowns:** [U-DSP-1](UNKNOWNS.md#u-dsp-1), [U-DSP-2](UNKNOWNS.md#u-dsp-2), [U-DSP-4](UNKNOWNS.md#u-dsp-4) .. [U-DSP-9](UNKNOWNS.md#u-dsp-9), [U-MSG-1](UNKNOWNS.md#u-msg-1),
+  Custom ISA kernels: keep register-relative offsets within the stock range (a large one reads 0 on the chip), wrap
+  any `FLUSH CACHE` in MODE2 CADIS as stock does (a bare one froze the unit), and budget external-port DMA at about
+  27 cycles a word, not a bus rate ([dsp_core.md, Running custom ISA code on the
+  DSP](dsp_core.md#running-custom-isa-code-on-the-dsp)); the simulator shows none of these.
+- **Unknowns:** [U-DSP-1](UNKNOWNS.md#u-dsp-1), [U-DSP-2](UNKNOWNS.md#u-dsp-2), [U-DSP-4](UNKNOWNS.md#u-dsp-4) .. [U-DSP-10](UNKNOWNS.md#u-dsp-10), [U-MSG-1](UNKNOWNS.md#u-msg-1),
   [U-MSG-2](UNKNOWNS.md#u-msg-2), [U-MDB-2](UNKNOWNS.md#u-mdb-2).
 
 ## Models, block placement, DSP cost
